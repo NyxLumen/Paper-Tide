@@ -1,8 +1,12 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import './style.css';
 import { BOAT_CONFIG, PALETTE, SUN_DIRECTION } from './scene/constants.js';
-import { createNoiseTexture } from './scene/noise.js';
+import { createNoiseTexture, createOceanNormalMap } from './scene/noise.js';
 import { createSkyDome } from './scene/sky.js';
 import { createOrigamiBoat } from './scene/boat.js';
 import { createWaterPlane } from './scene/water.js';
@@ -16,7 +20,8 @@ const renderer = new THREE.WebGLRenderer({
   powerPreference: 'high-performance',
   preserveDrawingBuffer: true,
 });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+const dpr = Math.min(window.devicePixelRatio || 1, 2);
+renderer.setPixelRatio(dpr);
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.0;
@@ -56,6 +61,7 @@ bounceLight.position.set(-16, 4, -8);
 scene.add(bounceLight);
 
 const noiseTexture = createNoiseTexture(256);
+const oceanNormalMap = createOceanNormalMap(512, renderer.capabilities.getMaxAnisotropy());
 
 const { mesh: skyDome, ready: skyReady } = createSkyDome();
 scene.add(skyDome);
@@ -65,8 +71,7 @@ scene.add(boat);
 
 const buoyancy = createBoatBuoyancy(boat, BOAT_CONFIG);
 
-const dpr = Math.min(window.devicePixelRatio || 1, 2);
-const water = createWaterPlane(noiseTexture, {
+const water = createWaterPlane(noiseTexture, oceanNormalMap, {
   width: Math.min(1920, Math.floor(window.innerWidth * dpr)),
   height: Math.min(1080, Math.floor(window.innerHeight * dpr)),
 });
@@ -74,7 +79,45 @@ scene.add(water);
 
 const cameraRig = createCameraRig(window.innerWidth / window.innerHeight);
 
-// Interactive OrbitControls for live framing calibration (drag = orbit, right-drag = pan, scroll = zoom)
+// === Post-Processing HDR Bloom Pipeline (high threshold so only sunlit water glints bloom!) ===
+const composerRT = new THREE.WebGLRenderTarget(
+  Math.floor(window.innerWidth * dpr),
+  Math.floor(window.innerHeight * dpr),
+  { type: THREE.HalfFloatType, samples: 0 },
+);
+const composer = new EffectComposer(renderer, composerRT);
+const renderPass = new RenderPass(scene, cameraRig.camera);
+composer.addPass(renderPass);
+
+const bloomPass = new UnrealBloomPass(
+  new THREE.Vector2(window.innerWidth, window.innerHeight),
+  0.38, // clearly visible cinematic sun-glint bloom
+  0.62, // soft halo radius
+  0.88, // catches bright sunlit wave glints cleanly
+);
+composer.addPass(bloomPass);
+
+const outputPass = new OutputPass();
+composer.addPass(outputPass);
+
+// Live comparison effect states (wired to UI toggles + window.PAPER_TIDE.setEffects)
+const effects = {
+  normals: true,
+  bloom: true,
+  sheen: true,
+};
+
+function applyEffects() {
+  const u = water.material.uniforms;
+  u.uUseNormals.value = effects.normals ? 1.0 : 0.0;
+  u.uUseFoam.value = 0.0;
+  u.uUseSheen.value = effects.sheen ? 1.0 : 0.0;
+  u.uUseGlints.value = effects.bloom ? 1.0 : 0.0;
+  bloomPass.enabled = effects.bloom;
+}
+applyEffects();
+
+// Interactive OrbitControls
 const controls = new OrbitControls(cameraRig.camera, renderer.domElement);
 controls.target.copy(cameraRig.target);
 controls.enableDamping = true;
@@ -82,10 +125,10 @@ controls.dampingFactor = 0.06;
 controls.enablePan = true;
 controls.minDistance = 1.2;
 controls.maxDistance = 40;
-controls.maxPolarAngle = Math.PI * 0.65; // Allow low water-level angles looking up toward sky/boat
+controls.maxPolarAngle = Math.PI * 0.65;
 controls.update();
 
-// Live on-screen coordinate HUD elements
+// Live HUD + Toggles
 const hudPos = document.getElementById('cam-pos');
 const hudTarget = document.getElementById('cam-target');
 const hudDist = document.getElementById('cam-dist');
@@ -94,6 +137,23 @@ const hudFov = document.getElementById('cam-fov');
 const hudFovVal = document.getElementById('cam-fov-val');
 const hudReset = document.getElementById('cam-reset');
 const hudCopy = document.getElementById('cam-copy');
+
+const togNormals = document.getElementById('tog-normals');
+const togBloom = document.getElementById('tog-bloom');
+const togSheen = document.getElementById('tog-sheen');
+
+function bindToggle(el, key) {
+  if (!el) return;
+  el.checked = effects[key];
+  el.addEventListener('change', () => {
+    effects[key] = el.checked;
+    applyEffects();
+    renderFrame();
+  });
+}
+bindToggle(togNormals, 'normals');
+bindToggle(togBloom, 'bloom');
+bindToggle(togSheen, 'sheen');
 
 const _offset = new THREE.Vector3();
 function fmt(n) {
@@ -144,6 +204,7 @@ if (hudCopy) {
       fov: +cameraRig.camera.fov.toFixed(2),
       position: [+p.x.toFixed(3), +p.y.toFixed(3), +p.z.toFixed(3)],
       target: [+t.x.toFixed(3), +t.y.toFixed(3), +t.z.toFixed(3)],
+      effects: { ...effects },
     }, null, 2);
     try {
       await navigator.clipboard.writeText(payload);
@@ -168,7 +229,6 @@ if (params.get('ui') === '0') {
 }
 updateCamHud();
 
-// Optional deterministic time lock for visual testing (?t=2.5)
 const forcedTimeParam = params.get('t');
 let manualTime = forcedTimeParam !== null ? Number(forcedTimeParam) : null;
 let elapsedTime = manualTime !== null ? manualTime : 0.0;
@@ -185,10 +245,9 @@ function syncScene(time, delta, snap = false) {
 }
 
 function renderFrame() {
-  renderer.render(scene, cameraRig.camera);
+  composer.render();
 }
 
-// Initial snap so boat sits flush on wave surface on frame 0
 syncScene(elapsedTime, 0, true);
 renderFrame();
 
@@ -200,7 +259,6 @@ skyReady.then(() => {
   renderFrame();
 });
 
-// Smooth 60fps animation loop synced to shared ocean swells
 let rafId = 0;
 function animate(now) {
   rafId = requestAnimationFrame(animate);
@@ -226,6 +284,8 @@ window.addEventListener('resize', () => {
   const h = window.innerHeight;
   cameraRig.resize(w, h);
   renderer.setSize(w, h);
+  composer.setSize(w, h);
+  bloomPass.resolution.set(w, h);
   renderFrame();
 });
 
@@ -233,13 +293,25 @@ window.PAPER_TIDE = {
   ready: isReady,
   scene,
   renderer,
+  composer,
+  bloomPass,
   cameraRig,
+  controls,
   boat,
   water,
   skyDome,
   buoyancy,
+  effects,
   getWaveHeight,
   renderFrame,
+  setEffects(partial) {
+    Object.assign(effects, partial);
+    if (togNormals) togNormals.checked = effects.normals;
+    if (togBloom) togBloom.checked = effects.bloom;
+    if (togSheen) togSheen.checked = effects.sheen;
+    applyEffects();
+    renderFrame();
+  },
   setTime(t) {
     manualTime = t;
     elapsedTime = t;
@@ -257,7 +329,6 @@ window.PAPER_TIDE = {
     updateCamHud();
     renderFrame();
   },
-  controls,
   setUI(visible) {
     const ui = document.getElementById('hero-ui');
     if (ui) ui.style.display = visible ? '' : 'none';

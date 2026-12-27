@@ -220,3 +220,27 @@ body {
 .cam-hud-actions button {
   width: 100%;
 }
+
+.cam-toggles {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-bottom: 10px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(210, 232, 246, 0.16);
+}
+
+.cam-toggle {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11px;
+  color: #d6e7f2;
+  cursor: pointer;
+  user-select: none;
+}
+
+.cam-toggle input[type='checkbox'] {
+  accent-color: #7cc0e6;
+  cursor: pointer;
+}

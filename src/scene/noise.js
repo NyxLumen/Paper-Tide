@@ -167,3 +167,94 @@ export function createPaperTextures(size = 512) {
     roughnessMap: configure(roughCanvas, false),
   };
 }
+
+/**
+ * Generates a truly seamless, periodic 512x512 tangent-space ocean normal map
+ * using integer-frequency 2D harmonic wave superposition (guarantees zero tile
+ * seams mathematically!) with subtle trochoidal crest sharpening.
+ * Mipmapped + anisotropic filtering prevents gravel/aliasing at every distance.
+ */
+export function createOceanNormalMap(size = 512, maxAnisotropy = 8) {
+  const rand = mulberry32(55109);
+
+  // Build 32 integer-frequency periodic directional waves spanning low -> medium scales
+  const waves = [];
+  for (let i = 0; i < 32; i++) {
+    const tier = i < 8 ? 1 : i < 18 ? 2 : 3;
+    const maxK = tier === 1 ? 3 : tier === 2 ? 7 : 13;
+    const minK = tier === 1 ? 1 : tier === 2 ? 3 : 6;
+    let kx = Math.floor(minK + rand() * (maxK - minK));
+    let ky = Math.floor(rand() * (maxK + 1));
+    if (rand() > 0.5) kx = -kx;
+    if (rand() > 0.5) ky = -ky;
+    const kLen = Math.hypot(kx, ky) || 1;
+    // Steepness decays smoothly as frequency rises (silk-smooth, zero static!)
+    const amp = (tier === 1 ? 0.52 : tier === 2 ? 0.22 : 0.085) / Math.pow(kLen, 0.92);
+    const phase = rand() * Math.PI * 2;
+    waves.push({ kx, ky, amp, phase });
+  }
+
+  // Evaluate analytical height gradients dh/du and dh/dv across the periodic grid
+  const heights = new Float32Array(size * size);
+  const twoPi = Math.PI * 2;
+  const invSize = 1 / size;
+
+  for (let y = 0; y < size; y++) {
+    const v = y * invSize;
+    for (let x = 0; x < size; x++) {
+      const u = x * invSize;
+      let h = 0;
+      for (let i = 0; i < waves.length; i++) {
+        const w = waves[i];
+        const th = twoPi * (w.kx * u + w.ky * v) + w.phase;
+        const s = Math.sin(th);
+        // Subtle trochoidal wave peaking (sharper crests, broader rounded troughs)
+        h += w.amp * (s + 0.14 * s * s);
+      }
+      heights[y * size + x] = h;
+    }
+  }
+
+  // Pack smooth central-difference normals (wraps seamlessly at edges!)
+  const data = new Uint8Array(size * size * 4);
+  const strength = 4.5;
+
+  for (let y = 0; y < size; y++) {
+    const ym = (y - 1 + size) % size;
+    const yp = (y + 1) % size;
+    for (let x = 0; x < size; x++) {
+      const xm = (x - 1 + size) % size;
+      const xp = (x + 1) % size;
+
+      const hL = heights[y * size + xm];
+      const hR = heights[y * size + xp];
+      const hD = heights[ym * size + x];
+      const hU = heights[yp * size + x];
+
+      let nx = (hL - hR) * strength * (size / 512);
+      let ny = (hD - hU) * strength * (size / 512);
+      let nz = 1.0;
+      const invLen = 1 / Math.hypot(nx, ny, nz);
+      nx *= invLen;
+      ny *= invLen;
+      nz *= invLen;
+
+      const o = (y * size + x) * 4;
+      data[o] = Math.max(0, Math.min(255, Math.round((nx * 0.5 + 0.5) * 255)));
+      data[o + 1] = Math.max(0, Math.min(255, Math.round((ny * 0.5 + 0.5) * 255)));
+      data[o + 2] = Math.max(0, Math.min(255, Math.round((nz * 0.5 + 0.5) * 255)));
+      data[o + 3] = 255;
+    }
+  }
+
+  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.generateMipmaps = true;
+  tex.anisotropy = Math.min(8, maxAnisotropy);
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}

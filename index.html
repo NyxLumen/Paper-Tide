@@ -50,9 +50,14 @@
             <span id="cam-angles" class="cam-v">az 0.0° · el 0.0°</span>
           </div>
           <label class="cam-slider">
-            <span>FOV <strong id="cam-fov-val">38°</strong></span>
-            <input id="cam-fov" type="range" min="18" max="75" step="0.5" value="38" />
+            <span>FOV <strong id="cam-fov-val">30.0°</strong></span>
+            <input id="cam-fov" type="range" min="18" max="75" step="0.5" value="30" />
           </label>
+          <div class="cam-toggles" aria-label="Water effect toggles">
+            <label class="cam-toggle"><input id="tog-normals" type="checkbox" checked /> 1. Wind Wave Normals</label>
+            <label class="cam-toggle"><input id="tog-bloom" type="checkbox" checked /> 2. Sun Glint Bloom</label>
+            <label class="cam-toggle"><input id="tog-sheen" type="checkbox" checked /> 3. Broad Sheen Swells</label>
+          </div>
           <div class="cam-hud-actions">
             <button id="cam-copy" type="button">Copy Coords</button>
           </div>
