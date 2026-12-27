@@ -1,0 +1,222 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background-color: #4684a7;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.hero {
+  position: relative;
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
+}
+
+.canvas-wrap {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.canvas-wrap canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* Ultra-minimal UI overlay — strictly NO dark scrims, NO glass cards, NO badges */
+.hero-ui {
+  position: relative;
+  z-index: 10;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  color: rgba(252, 250, 247, 0.96);
+}
+
+.top-nav {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: clamp(20px, 3vw, 34px) clamp(26px, 4vw, 56px);
+  pointer-events: auto;
+}
+
+.nav-spacer {
+  width: 1px;
+  height: 1px;
+}
+
+.nav-links {
+  display: flex;
+  gap: clamp(22px, 2.8vw, 40px);
+}
+
+.nav-links a {
+  font-size: 12px;
+  font-weight: 300;
+  letter-spacing: 0.14em;
+  text-decoration: none;
+  color: rgba(252, 250, 247, 0.85);
+  transition: opacity 0.2s ease;
+}
+
+.nav-links a:hover {
+  opacity: 0.65;
+}
+
+/* Crisp editorial serif headline perched cleanly in the upper cerulean sky above the towering cloud */
+.hero-title-wrap {
+  position: absolute;
+  top: 2.8%;
+  left: 0;
+  right: 0;
+  display: flex;
+  justify-content: center;
+  padding: 0 24px;
+}
+
+.hero-title {
+  font-family: 'Cormorant Garamond', 'Didot', 'Bodoni MT', Georgia, serif;
+  font-weight: 400;
+  font-size: clamp(2.4rem, 5.2vw, 4.85rem);
+  letter-spacing: 0.34em;
+  text-indent: 0.34em;
+  line-height: 1;
+  color: rgba(253, 250, 246, 0.96);
+  text-shadow: 0 2px 24px rgba(31, 82, 114, 0.22);
+}
+
+/* Quiet scroll cue tucked discreetly off-center bottom-left so boat & cloud reflection stay unobstructed */
+.scroll-cue {
+  position: absolute;
+  left: clamp(26px, 4vw, 56px);
+  bottom: clamp(20px, 3vh, 34px);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  opacity: 0.82;
+}
+
+.scroll-line {
+  display: inline-block;
+  width: 28px;
+  height: 1px;
+  background: rgba(242, 248, 252, 0.78);
+}
+
+.scroll-label {
+  font-size: 11px;
+  font-weight: 300;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: rgba(242, 248, 252, 0.88);
+}
+
+/* Temporary camera coordinate readout & controls for framing calibration */
+.cam-hud {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 50;
+  pointer-events: auto;
+  width: 248px;
+  padding: 12px 14px;
+  background: rgba(12, 28, 42, 0.82);
+  border: 1px solid rgba(210, 232, 246, 0.25);
+  border-radius: 6px;
+  color: #eef5fa;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11.5px;
+  line-height: 1.45;
+  backdrop-filter: blur(6px);
+}
+
+.cam-hud-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid rgba(210, 232, 246, 0.16);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #b7d3e6;
+}
+
+.cam-hud-grid {
+  display: grid;
+  grid-template-columns: 48px 1fr;
+  gap: 3px 8px;
+  margin-bottom: 10px;
+}
+
+.cam-k {
+  color: #8cb2cc;
+}
+
+.cam-v {
+  text-align: right;
+  color: #ffffff;
+  font-variant-numeric: tabular-nums;
+}
+
+.cam-slider {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 10px;
+  color: #b7d3e6;
+}
+
+.cam-slider span {
+  display: flex;
+  justify-content: space-between;
+}
+
+.cam-slider input[type='range'] {
+  width: 100%;
+  accent-color: #7cc0e6;
+  cursor: pointer;
+}
+
+.cam-hud-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.cam-hud button {
+  padding: 4px 10px;
+  font-family: inherit;
+  font-size: 11px;
+  color: #eef5fa;
+  background: rgba(124, 192, 230, 0.18);
+  border: 1px solid rgba(175, 215, 238, 0.35);
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.cam-hud button:hover {
+  background: rgba(124, 192, 230, 0.32);
+}
+
+.cam-hud-actions button {
+  width: 100%;
+}
