@@ -11,10 +11,13 @@ import { createSkyDome } from './scene/sky.js';
 import { createDriftingClouds } from './scene/driftingClouds.js';
 import { createAtmosphereLife } from './scene/atmosphere.js';
 import { createFilmicPass } from './scene/filmicPass.js';
+import { createDoFPass } from './scene/dofPass.js';
+import { createScrollCameraController } from './scene/scrollCamera.js';
 import { createOrigamiBoat } from './scene/boat.js';
 import { createWaterPlane } from './scene/water.js';
 import { createCameraRig } from './scene/cameraRig.js';
 import { createBoatBuoyancy, getWaveHeight } from './scene/waves.js';
+import { createDevControls } from './ui/devControls.js';
 import { createCameraDebugPanel } from './ui/cameraDebug.js';
 
 const container = document.getElementById('canvas-wrap');
@@ -98,15 +101,29 @@ scene.add(water);
 
 const cameraRig = createCameraRig(window.innerWidth / window.innerHeight);
 
-// === Post-Processing Pipeline: HDR Bloom -> Output (ACES + sRGB) -> Filmic Grade & Subtle Vignette ===
+// === Post-Processing Pipeline: Render -> Dynamic DoF (HDR) -> Bloom -> Output (ACES + sRGB) -> Filmic Grade ===
+const rtWidth = Math.floor(window.innerWidth * dpr);
+const rtHeight = Math.floor(window.innerHeight * dpr);
+const depthTexture = new THREE.DepthTexture(rtWidth, rtHeight, THREE.UnsignedIntType);
 const composerRT = new THREE.WebGLRenderTarget(
-  Math.floor(window.innerWidth * dpr),
-  Math.floor(window.innerHeight * dpr),
-  { type: THREE.HalfFloatType, samples: 0 },
+  rtWidth,
+  rtHeight,
+  {
+    type: THREE.HalfFloatType,
+    samples: 0,
+    depthTexture,
+  },
 );
 const composer = new EffectComposer(renderer, composerRT);
 const renderPass = new RenderPass(scene, cameraRig.camera);
 composer.addPass(renderPass);
+
+const dofPass = createDoFPass({
+  depthTexture,
+  camera: cameraRig.camera,
+  resolution: new THREE.Vector2(rtWidth, rtHeight),
+});
+composer.addPass(dofPass);
 
 const bloomPass = new UnrealBloomPass(
   new THREE.Vector2(window.innerWidth, window.innerHeight),
@@ -139,16 +156,26 @@ function applyEffects() {
 }
 applyEffects();
 
-// Interactive OrbitControls
+// Interactive OrbitControls (disabled by default; toggle in Dev Controls to inspect)
 const controls = new OrbitControls(cameraRig.camera, renderer.domElement);
 controls.target.copy(cameraRig.target);
 controls.enableDamping = true;
 controls.dampingFactor = 0.06;
 controls.enablePan = true;
-controls.minDistance = 1.2;
+controls.minDistance = 1.0;
 controls.maxDistance = 40;
 controls.maxPolarAngle = Math.PI * 0.65;
+controls.enabled = false;
 controls.update();
+
+const heroUiEl = document.getElementById('hero-ui');
+const scrollCamera = createScrollCameraController({
+  camera: cameraRig.camera,
+  heroUiEl,
+});
+scrollCamera.attach(renderer.domElement);
+
+let dofEnabled = true;
 
 // === Gentle Mouse Parallax (offset applied purely during render so OrbitControls never drifts) ===
 let parallaxEnabled = true;
@@ -221,17 +248,41 @@ function syncScene(time, delta, snap = false) {
 
 function renderFrame() {
   // Temporarily shift camera slightly along its local right/up axes for smooth 3D parallax
+  // (full parallax at Hero view, gently fades out for steady close-up & OrbitControls)
   const cam = cameraRig.camera;
-  const applyParallax = parallaxEnabled && (Math.abs(pointerCurrent.x) > 0.0005 || Math.abs(pointerCurrent.y) > 0.0005);
+  const p = scrollCamera.getProgress();
+  // Keep gentle mouse parallax active across the whole scroll path (slightly tighter close-up)
+  const parallaxScale = scrollCamera.isOrbitMode() ? 0 : 1.0 - p * 0.45;
+  const applyParallax =
+    parallaxEnabled &&
+    parallaxScale > 0.001 &&
+    (Math.abs(pointerCurrent.x) > 0.0005 || Math.abs(pointerCurrent.y) > 0.0005);
 
   if (applyParallax) {
     _savedCamPos.copy(cam.position);
     cam.getWorldDirection(_camForward);
     _camRight.crossVectors(_camForward, _worldUp).normalize();
     _camUp.crossVectors(_camRight, _camForward).normalize();
-    cam.position.addScaledVector(_camRight, pointerCurrent.x * 0.28);
-    cam.position.addScaledVector(_camUp, pointerCurrent.y * 0.14);
+    cam.position.addScaledVector(_camRight, pointerCurrent.x * 0.28 * parallaxScale);
+    cam.position.addScaledVector(_camUp, pointerCurrent.y * 0.14 * parallaxScale);
     cam.updateMatrixWorld();
+  }
+
+    // Dynamic Depth of Field: 0.0 at Hero -> subtle ramp up toward side close-up
+  const dofT = Math.max(0, Math.min(1, (p - 0.15) / 0.85));
+  const dofSmooth = dofT * dofT * (3 - 2 * dofT);
+  // View-space Z distance to the boat's visual center so off-center thirds framing keeps the entire boat sharp
+  cam.getWorldDirection(_camForward);
+  const boatCenterY = boat.position.y + 0.28;
+  const viewDist =
+    (boat.position.x - cam.position.x) * _camForward.x +
+    (boatCenterY - cam.position.y) * _camForward.y +
+    (boat.position.z - cam.position.z) * _camForward.z;
+  dofPass.uniforms.uFocusDistance.value = Math.max(0.5, viewDist);
+  dofPass.uniforms.uStrength.value = dofEnabled ? dofSmooth : 0.0;
+  // Always ensure DoF samples the active readBuffer depthTexture
+  if (composer.readBuffer && composer.readBuffer.depthTexture) {
+    dofPass.uniforms.tDepth.value = composer.readBuffer.depthTexture;
   }
 
   composer.render();
@@ -248,14 +299,13 @@ function renderFrame() {
 }
 
 syncScene(elapsedTime, 0, true);
+scrollCamera.update(0, elapsedTime, boat.position.y, true);
 renderFrame();
 
-const debugParam = params.get('debug');
-const showDebug = debugParam === '1' || (params.get('ui') !== '0' && debugParam !== '0');
 const cameraDebug = createCameraDebugPanel({
   cameraRig,
   controls,
-  initialOpen: debugParam !== '0',
+  initialOpen: true,
   onParallaxChange(enabled) {
     parallaxEnabled = enabled;
     if (!enabled) {
@@ -265,7 +315,49 @@ const cameraDebug = createCameraDebugPanel({
   },
   onUpdate: renderFrame,
 });
-cameraDebug.setVisible(showDebug);
+cameraDebug.setVisible(false);
+
+const debugParam = params.get('debug');
+const showDebug = debugParam === '1' || (params.get('ui') !== '0' && debugParam !== '0');
+const devControls = createDevControls({
+  initialOpen: debugParam !== '0',
+  initialDofEnabled: dofEnabled,
+  initialParallaxEnabled: parallaxEnabled,
+  onProgressScrub(value) {
+    scrollCamera.setProgress(value, true);
+    if (!scrollCamera.isOrbitMode()) {
+      scrollCamera.update(0, elapsedTime, boat.position.y, true);
+    }
+    renderFrame();
+  },
+  onOrbitToggle(enabled) {
+    scrollCamera.setOrbitMode(enabled);
+    controls.enabled = enabled;
+    if (enabled) {
+      controls.target.copy(scrollCamera.getLookAt());
+      controls.update();
+      cameraDebug.setVisible(showDebug);
+      cameraDebug.setOpen(true);
+      cameraDebug.sync(true);
+    } else {
+      cameraDebug.setVisible(false);
+      scrollCamera.update(0, elapsedTime, boat.position.y, true);
+    }
+    renderFrame();
+  },
+  onDofToggle(enabled) {
+    dofEnabled = enabled;
+    renderFrame();
+  },
+  onParallaxToggle(enabled) {
+    parallaxEnabled = enabled;
+    if (!enabled) {
+      pointerCurrent.set(0, 0);
+    }
+    renderFrame();
+  },
+});
+devControls.setVisible(showDebug);
 
 let isReady = false;
 Promise.all([skyReady, driftingClouds.ready]).then(() => {
@@ -291,10 +383,28 @@ function animate(now) {
     syncScene(manualTime, 0, true);
   }
 
-  controls.update();
-  cameraRig.position.copy(cameraRig.camera.position);
-  cameraRig.target.copy(controls.target);
-  cameraDebug.sync();
+  if (scrollCamera.isOrbitMode()) {
+    controls.update();
+    cameraRig.position.copy(cameraRig.camera.position);
+    cameraRig.target.copy(controls.target);
+    scrollCamera.update(delta, elapsedTime, boat.position.y, false);
+    cameraDebug.sync();
+    devControls.update({
+      progress: scrollCamera.getProgress(),
+      position: cameraRig.camera.position,
+      lookAt: controls.target,
+    });
+  } else {
+    const camState = scrollCamera.update(delta, elapsedTime, boat.position.y, false);
+    cameraRig.position.copy(camState.position);
+    cameraRig.target.copy(camState.target);
+    controls.target.copy(camState.target);
+    devControls.update({
+      progress: camState.progress,
+      position: cameraRig.camera.position,
+      lookAt: camState.target,
+    });
+  }
   renderFrame();
 }
 rafId = requestAnimationFrame(animate);
@@ -305,6 +415,7 @@ window.addEventListener('resize', () => {
   cameraRig.resize(w, h);
   renderer.setSize(w, h);
   composer.setSize(w, h);
+  dofPass.uniforms.uResolution.value.set(Math.floor(w * dpr), Math.floor(h * dpr));
   bloomPass.resolution.set(w, h);
   resizeBirdsCanvas();
   renderFrame();
@@ -315,10 +426,12 @@ window.PAPER_TIDE = {
   scene,
   renderer,
   composer,
+  dofPass,
   bloomPass,
   filmicPass,
   cameraRig,
-  cameraDebug,
+  scrollCamera,
+  devControls,
   controls,
   boat,
   water,

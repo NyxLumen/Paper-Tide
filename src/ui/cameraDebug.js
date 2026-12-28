@@ -82,7 +82,7 @@ function injectStyles() {
     .pt-cam-debug {
       position: fixed;
       top: 14px;
-      right: 14px;
+      left: 14px;
       z-index: 100;
       width: 268px;
       font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;

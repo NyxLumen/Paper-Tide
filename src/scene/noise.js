@@ -122,7 +122,7 @@ export function createPaperTextures(size = 512) {
   bCtx.putImageData(bImg, 0, 0);
   rCtx.putImageData(rImg, 0, 0);
 
-  // Fine organic cotton fibers
+  // Fine organic cotton fibers (color + bump + subtle micro-roughness variation)
   for (let i = 0; i < 650; i++) {
     const x = rand() * size;
     const y = rand() * size;
@@ -132,8 +132,10 @@ export function createPaperTextures(size = 512) {
     const cy = y + Math.sin(angle + 0.35) * len * 0.5;
     const ex = x + Math.cos(angle) * len;
     const ey = y + Math.sin(angle) * len;
-    const shade = rand() > 0.5 ? 'rgba(255,253,248,0.16)' : 'rgba(182,175,165,0.12)';
-    const bShade = rand() > 0.5 ? 'rgba(170,170,170,0.22)' : 'rgba(95,95,95,0.18)';
+    const isLight = rand() > 0.5;
+    const shade = isLight ? 'rgba(255,253,248,0.16)' : 'rgba(182,175,165,0.12)';
+    const bShade = isLight ? 'rgba(176,176,176,0.24)' : 'rgba(92,92,92,0.20)';
+    const rShade = isLight ? 'rgba(235,235,235,0.22)' : 'rgba(188,188,188,0.18)';
 
     cCtx.strokeStyle = shade;
     cCtx.lineWidth = 0.7;
@@ -148,6 +150,13 @@ export function createPaperTextures(size = 512) {
     bCtx.moveTo(x, y);
     bCtx.quadraticCurveTo(cx, cy, ex, ey);
     bCtx.stroke();
+
+    rCtx.strokeStyle = rShade;
+    rCtx.lineWidth = 0.75;
+    rCtx.beginPath();
+    rCtx.moveTo(x, y);
+    rCtx.quadraticCurveTo(cx, cy, ex, ey);
+    rCtx.stroke();
   }
 
   const configure = (canvas, isColor) => {
