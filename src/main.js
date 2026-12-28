@@ -240,6 +240,8 @@ const desertState = {
   sandRippleStrength: 1.0,
   sandGrain: 1.0,
   dustOpacity: 1.0,
+  skyWarmth: 1.0,
+  horizonHaze: 1.0,
 };
 
 function getActiveDesertProgress() {
@@ -248,8 +250,11 @@ function getActiveDesertProgress() {
 }
 
 function applyDesertAtmosphere(dp) {
-  if (skyDome.material.uniforms && skyDome.material.uniforms.uDesertProgress) {
-    skyDome.material.uniforms.uDesertProgress.value = dp;
+  if (skyDome.material.uniforms) {
+    const su = skyDome.material.uniforms;
+    if (su.uDesertProgress) su.uDesertProgress.value = dp;
+    if (su.uSkyWarmth) su.uSkyWarmth.value = desertState.skyWarmth;
+    if (su.uHorizonHaze) su.uHorizonHaze.value = desertState.horizonHaze;
   }
   const wu = water.material.uniforms;
   if (wu.uDesertProgress) wu.uDesertProgress.value = dp;
@@ -295,7 +300,7 @@ function syncScene(animTime, wTime, delta, snap = false) {
     boat.userData.wetUniforms.uWaterY.value = waterlineY;
   }
 
-  driftingClouds.update(animTime);
+  driftingClouds.update(animTime, dp, desertState.skyWarmth, desertState.horizonHaze);
   atmosphere.update(animTime);
   sandDust.update(animTime, dp, desertState.dustOpacity);
 }

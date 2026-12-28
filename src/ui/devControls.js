@@ -406,6 +406,8 @@ export function createDevControls({
       ['sandRippleStrength', 'sandRippleStrength', 0, 2.5, 0.05, 2],
       ['sandGrain', 'sandGrain', 0, 2.5, 0.05, 2],
       ['dustOpacity', 'dustOpacity', 0, 2.0, 0.05, 2],
+      ['skyWarmth', 'skyWarmth', 0, 2.0, 0.05, 2],
+      ['horizonHaze', 'horizonHaze', 0, 2.0, 0.05, 2],
     ];
     for (const [key, label, min, max, step, digits] of dSpecs) {
       const wrap = document.createElement('div');

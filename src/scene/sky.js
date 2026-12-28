@@ -51,8 +51,10 @@ export function createSkyDome() {
     // Vertical span of the 360° horizon belt (radians -> sin(el))
     // Tall monumental proportions so clouds tower upward across the full 360° horizon.
     uVMax: { value: 0.37 },
-    // Ocean -> desert atmospheric warmth morph
+    // Ocean -> desert atmospheric warmth morph + live sky tuning sliders
     uDesertProgress: { value: 0.0 },
+    uSkyWarmth: { value: 1.0 },
+    uHorizonHaze: { value: 1.0 },
   };
 
   const vertexShader = /* glsl */ `
@@ -79,15 +81,23 @@ export function createSkyDome() {
     uniform float uCenterAz;
     uniform float uVMax;
     uniform float uDesertProgress;
+    uniform float uSkyWarmth;
+    uniform float uHorizonHaze;
 
     const float PI = 3.14159265359;
 
-    // Precomputed linear-space desert sky constants (zero per-pixel pow() cost)
-    const vec3 D_CLOUD_LO = vec3(0.612, 0.531, 0.401);
-    const vec3 D_CLOUD_HI = vec3(0.893, 0.793, 0.612);
-    const vec3 D_SKY_LO   = vec3(0.375, 0.501, 0.547);
-    const vec3 D_SKY_HI   = vec3(0.486, 0.612, 0.646);
-    const vec3 D_MIST     = vec3(0.681, 0.595, 0.456);
+    // Precomputed linear-space desert sky targets (zero per-pixel pow() cost)
+    // Cloud tops: golden-ivory / sunlit cream (#FFF1D6 / #F3DFC1)
+    const vec3 D_CLOUD_TOP    = vec3(1.000, 0.879, 0.672); // #FFF1D6
+    const vec3 D_CLOUD_CREAM  = vec3(0.896, 0.737, 0.533); // #F3DFC1
+    // Cloud undersides / mid-shadows: warm taupe-grey (#A89D8E / #8B847A)
+    const vec3 D_CLOUD_MID    = vec3(0.391, 0.337, 0.270); // #A89D8E
+    const vec3 D_CLOUD_SHADOW = vec3(0.258, 0.231, 0.195); // #8B847A
+    // Open sky gaps: muted dusty pale sky-blue (#9BB6C2 / #B4C8D0)
+    const vec3 D_SKY_BLUE_LO  = vec3(0.328, 0.468, 0.539); // #9BB6C2
+    const vec3 D_SKY_BLUE_HI  = vec3(0.456, 0.578, 0.631); // #B4C8D0
+    // Warm oat-cream horizon haze matched exactly to distant dune fog in water.js
+    const vec3 D_MIST         = vec3(0.681, 0.595, 0.456);
 
     void main() {
       vec3 rd = normalize(vWorldDir);
@@ -126,15 +136,45 @@ export function createSkyDome() {
         col = mix(seamMist, uBeltTop * 0.72, clamp(-rd.y * 4.5, 0.0, 1.0));
       }
 
-      // === Desert atmospheric warmth morph (matching desert.png) ===
+      // === Selective Desert Sky Grading (keeps cloud 3D volume & blue sky gaps alive) ===
       if (uDesertProgress > 0.001) {
+        float dp = uDesertProgress;
         float lum = dot(col, vec3(0.299, 0.587, 0.114));
-        float cloudMask = smoothstep(0.42, 0.78, lum);
-        vec3 warmCloud = mix(D_CLOUD_LO, D_CLOUD_HI, smoothstep(0.48, 0.95, lum));
-        vec3 dustySky = mix(D_SKY_LO, D_SKY_HI, smoothstep(0.18, 0.65, rd.y));
-        vec3 desertSky = mix(dustySky, warmCloud, cloudMask * 0.86);
-        desertSky = mix(desertSky, D_MIST, exp(-abs(rd.y) * 16.0) * 0.58);
-        col = mix(col, desertSky, uDesertProgress * 0.84);
+
+        // Separate open blue sky gaps from neutral/bright clouds using blue dominance
+        // so shadows on clouds aren't accidentally misclassified as sky!
+        float blueDominance = col.b - max(col.r, col.g * 0.96);
+        float skyGapMask = smoothstep(0.03, 0.22, blueDominance) * smoothstep(0.04, 0.18, rd.y);
+
+        // Preserve sculpted 3D cumulus volume: taupe-grey undersides -> sunlit golden-ivory tops
+        float cloudT = smoothstep(0.14, 0.88, lum);
+        float highlightT = smoothstep(0.56, 0.96, lum);
+        vec3 cloudShaded = mix(D_CLOUD_SHADOW, D_CLOUD_MID, smoothstep(0.0, 0.48, cloudT));
+        cloudShaded = mix(cloudShaded, D_CLOUD_CREAM, smoothstep(0.38, 0.82, cloudT));
+        cloudShaded = mix(cloudShaded, D_CLOUD_TOP, highlightT * clamp(0.65 * uSkyWarmth, 0.0, 1.0));
+
+        // Subtle golden-cream sunlit lift on bright cloud rims & solar side
+        float sunGlow = pow(sunDot, 3.5) * 0.12 * smoothstep(0.05, 0.45, lum);
+        cloudShaded += D_CLOUD_TOP * (highlightT * 0.11 + sunGlow) * uSkyWarmth;
+
+        // Open sky gaps keep muted dusty pale sky-blue instead of turning beige
+        vec3 dustyBlue = mix(D_SKY_BLUE_HI, D_SKY_BLUE_LO, smoothstep(0.12, 0.62, rd.y));
+
+        // Blend original painted texture detail with the graded tones so crisp cloud edges remain intact
+        vec3 graded = mix(cloudShaded, dustyBlue, skyGapMask);
+        float warmthMix = clamp(dp * (0.58 + 0.34 * uSkyWarmth), 0.0, 0.96);
+        vec3 desertSky = mix(col, graded, warmthMix);
+
+        // Narrow low horizon haze band ONLY where distant dunes meet the sky
+        // (fades cleanly to 0 above low elevation so clouds above stay crisp and sculpted!)
+        float hazeHeight = max(0.045, 0.11 * uHorizonHaze);
+        float lowMist = (1.0 - smoothstep(0.0, hazeHeight, max(rd.y, 0.0))) * clamp(0.88 * uHorizonHaze, 0.0, 1.0);
+        if (rd.y < 0.0) {
+          lowMist = 1.0;
+        }
+        desertSky = mix(desertSky, D_MIST, lowMist * dp);
+
+        col = mix(col, desertSky, dp);
       }
 
       gl_FragColor = vec4(col, 1.0);
