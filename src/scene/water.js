@@ -101,6 +101,7 @@ export function createWaterPlane(noiseTexture, oceanNormalMap, options = {}) {
       varying vec3 vWorldPos;
       varying vec2 vFlatXZ;
       varying float vCrest;
+      varying vec3 vWaveNormal;
 
       ${waveGLSL}
 
@@ -110,6 +111,7 @@ export function createWaterPlane(noiseTexture, oceanNormalMap, options = {}) {
 
         WaveSample ws = evalOceanWaves(flatWorld.xz, uTime);
         vCrest = ws.crest;
+        vWaveNormal = ws.normal;
 
         // Compensate local Z by -uReflPlaneY so world Y of every wave vertex stays locked
         // to exact Gerstner height while the Reflector mirror plane rides with the boat!
@@ -157,6 +159,18 @@ export function createWaterPlane(noiseTexture, oceanNormalMap, options = {}) {
       varying vec3 vWorldPos;
       varying vec2 vFlatXZ;
       varying float vCrest;
+      varying vec3 vWaveNormal;
+
+      // Precomputed linear-space desert palette constants (zero per-pixel pow() cost)
+      const vec3 D_HIGHLIGHT = vec3(0.777, 0.672, 0.498); // #E4D5BA
+      const vec3 D_CREST     = vec3(0.679, 0.554, 0.368); // #D6C3A2
+      const vec3 D_MID       = vec3(0.517, 0.394, 0.240); // #BDA785
+      const vec3 D_LEEWARD   = vec3(0.200, 0.170, 0.119); // #7B7261
+      const vec3 D_TROUGH    = vec3(0.082, 0.068, 0.047); // rich warm taupe shadow
+      const vec3 D_SPARKLE   = vec3(0.893, 0.773, 0.578);
+      const vec3 D_DRY_AO    = vec3(0.036, 0.026, 0.015);
+      const vec3 D_CAST_SH   = vec3(0.043, 0.032, 0.020);
+      const vec3 D_HAZE      = vec3(0.681, 0.595, 0.456);
 
       ${waveGLSL}
 
@@ -270,109 +284,119 @@ export function createWaterPlane(noiseTexture, oceanNormalMap, options = {}) {
         // Earlier far-field anti-aliasing fade so distant waves stay calm and glassy
         float nearDetailFade = smoothstep(88.0, 20.0, dist);
 
-        WaveSample ws = evalOceanWaves(xz, uTime);
-        vec3 dualN = sampleDualOceanNormal(xz, uTime, distFade) * uUseNormals * nearDetailFade;
-        vec3 sheenN = broadSheenNormal(xz, uTime, distFade) * uUseSheen * (0.25 + 0.75 * nearDetailFade);
-        vec4 wake = evalBoatWake(xz, uBoatPos, uBoatYaw, uBoatScale, uBoatMotion, uTime);
-        vec3 N = normalize(ws.normal + dualN + sheenN + wake.xyz);
-
-        float NdotV = clamp(dot(N, viewDir), 0.001, 1.0);
-
-        // === Real-time planar reflection anchored cleanly at the boat's waterline ===
-        // Perturb reflection UVs using the water's own wave slope + delicate higher-frequency
-        // micro-ripples around the boat so reflected edges bend organically with the swells
-        // instead of reading like a dead-flat mirror cutout.
-        float boatDist = length(xz - uBoatPos);
-        float nearBoatCalm = smoothstep(0.32, 2.05, boatDist);
-
-        float microRipA = sin(xz.x * 11.5 - xz.y * 8.2 + uTime * 1.45);
-        float microRipB = cos(xz.x * 7.8 + xz.y * 13.1 - uTime * 1.15);
-        float microEnv = exp(-boatDist * 0.34) * nearDetailFade;
-        vec2 microWobble = vec2(microRipA, microRipB) * 0.0085 * microEnv;
-
-        vec2 reflProj = vReflUv.xy / max(vReflUv.w, 0.0001);
-        float waveDistortAmp = mix(0.065, 0.215, distFade) * mix(0.34, 1.0, nearBoatCalm);
-        vec2 distort = (vec2(N.x, N.z * 0.92) * waveDistortAmp + microWobble) * uReflectionDistortion;
-        float stretchY = smoothstep(0.4, 7.2, xz.y) * 0.042 * nearBoatCalm * uReflectionDistortion;
-        vec2 uvSample = clamp(reflProj + distort + vec2(0.0, stretchY), vec2(0.002), vec2(0.998));
-
-        float troughShadow = smoothstep(0.35, -0.55, ws.disp.y / 0.28);
-
-        // Subtle painterly 3-tap liquid softening along wave slope (stronger slightly deeper into troughs)
-        vec2 blurStep = vec2(0.0018 + 0.0022 * abs(N.x), 0.0026 + 0.0032 * troughShadow) * uReflectionDistortion;
-        vec3 reflCenter = texture2D(tDiffuse, uvSample).rgb;
-        vec3 reflLo = texture2D(tDiffuse, clamp(uvSample + blurStep, vec2(0.002), vec2(0.998))).rgb;
-        vec3 reflHi = texture2D(tDiffuse, clamp(uvSample - blurStep, vec2(0.002), vec2(0.998))).rgb;
-        vec3 reflColor = reflCenter * 0.54 + (reflLo + reflHi) * 0.23;
-
-        // === Volumetric water body: velvety navy troughs vs turquoise backlit crests ===
-        float angleDepth = smoothstep(0.02, 0.34, viewDir.y);
-        vec3 baseWater = mix(uWaterMid, uWaterDeep, angleDepth);
-
-        float NdotL = clamp(dot(N, uSunDir), 0.0, 1.0);
-        vec3 shadowTint = vec3(0.025, 0.115, 0.21);
-        vec3 litBody = mix(shadowTint, baseWater * (0.78 + 0.58 * NdotL), 1.0 - troughShadow * 0.42);
-
-        float backLight = pow(clamp(dot(viewDir, -uSunDir + N * 0.50), 0.0, 1.0), 2.8);
-        float crestPeak = pow(clamp(ws.crest, 0.0, 1.35), 1.65);
-        float sssFactor = clamp(crestPeak * (0.45 + 0.55 * backLight), 0.0, 1.0) * smoothstep(0.02, 0.40, N.y) * distFade;
-
-        // Silky analytical underwater light-dapple glow (smooth liquid shimmer, zero blotches!)
-        float caustA = 0.5 + 0.5 * sin(xz.x * 1.15 + xz.y * 0.85 - uTime * 1.1 + sin(xz.y * 0.65 + uTime * 0.4) * 1.1);
-        float caustB = 0.5 + 0.5 * cos(xz.x * 0.90 - xz.y * 1.25 + uTime * 0.85 + cos(xz.x * 0.55 - uTime * 0.35) * 1.0);
-        float caustVal = pow(caustA * caustB, 2.2);
-        vec3 caustGlow = vec3(0.30, 0.78, 0.90) * caustVal * smoothstep(0.08, 0.65, NdotL) * nearDetailFade * 0.095;
-
-        vec3 waterBody = litBody + uWaterSSS * sssFactor * 0.72 + caustGlow;
-
-        // Gently absorb & soften reflection brightness/contrast with deep blue water color
-        // as it extends away from the hull and into wave troughs.
-        float reflAbsorb = clamp(0.10 + troughShadow * 0.22 + smoothstep(0.55, 3.8, boatDist) * 0.12, 0.0, 0.42);
-        reflColor = mix(reflColor * (0.94 - troughShadow * 0.12), uWaterDeep * 1.18, reflAbsorb * 0.62);
-
-        // Schlick Fresnel
-        float F0 = 0.04;
-        float fresnel = F0 + (1.0 - F0) * pow(1.0 - NdotV, 4.0);
-        fresnel = clamp(fresnel * (0.84 + 0.16 * (1.0 - troughShadow)), 0.05, 0.90);
-
-        vec3 col = mix(waterBody, reflColor, fresnel);
-
-        // Quiet glassy waterline meniscus seam (minimal, delicate — NOT a chunky white foam ring)
-        col = mix(col, vec3(0.80, 0.90, 0.95), wake.w * 0.26 * uWaterlineWear);
-
-        // === Silky GGX sun path + visible HDR specular glints + delicate crest micro-sparkles ===
-        vec3 glintSunDir = normalize(vec3(-0.34, 0.30, -0.89));
-        float specSharp = ggxSpecular(N, viewDir, glintSunDir, 0.055);
-        float specBroad = ggxSpecular(N, viewDir, uSunDir, 0.22);
-        vec3 baseSheen = vec3(1.0, 0.96, 0.90) * specBroad * 0.22;
-        vec3 hdrGlint = vec3(1.0, 0.96, 0.88) * min(specSharp * 2.2, 4.5) * uUseGlints;
-
-        // Delicate sunlit crest sparkles dancing across mid-ground wave ridges
-        vec3 Hcrest = normalize(glintSunDir + viewDir);
-        float crestSpark = pow(max(dot(N, Hcrest), 0.0), 26.0) * smoothstep(0.45, 1.10, ws.crest);
-        float sparkMask = texture2D(uNoiseTex, xz * 0.52 + vec2(uTime * 0.05, -uTime * 0.035)).r;
-        vec3 microSpark = vec3(1.0, 0.97, 0.92) * crestSpark * smoothstep(0.68, 0.94, sparkMask) * nearDetailFade * 0.48 * uUseGlints;
-
-        col += (baseSheen + hdrGlint + microSpark) * (0.40 + 0.60 * distFade);
-
-        // Rotated crisp hull-hugging contact AO grounding the boat cleanly at the waterline
+        // Shared hull contact geometry (used by both ocean AO and desert sand AO)
         float cy = cos(uBoatYaw);
         float sy = sin(uBoatYaw);
         vec2 sd = xz - (uBoatPos + vec2(0.02, 0.03));
         vec2 sLocal = vec2(sd.x * cy - sd.y * sy, sd.x * sy + sd.y * cy);
         float sEll = length(sLocal / vec2(uBoatScale * 1.82, uBoatScale * 0.78));
         float shMask = smoothstep(1.26, 0.16, sEll);
-        // Tight extra contact shadow right along the hull seam
         float seamMask = smoothstep(1.06, 0.72, sEll);
-        float aoStrength = clamp((shMask * 0.54 + seamMask * 0.34) * uWaterlineWear, 0.0, 0.85);
-        col = mix(col, vec3(0.02, 0.09, 0.17), aoStrength * (1.0 - uDesertProgress));
+
+        vec3 col = vec3(0.0);
+        // Always use vertex-interpolated normal for desert dunes so crossing 0.999 has ZERO jump!
+        vec3 duneNormal = normalize(vWaveNormal);
+        float baseCrest = vCrest;
+
+        // Skip the entire ocean shader block when fully in desert mode (uDesertProgress >= 0.999)
+        if (uDesertProgress < 0.999) {
+          WaveSample ws = evalOceanWaves(xz, uTime);
+          baseCrest = mix(ws.crest, vCrest, uDesertProgress);
+
+          vec3 dualN = sampleDualOceanNormal(xz, uTime, distFade) * uUseNormals * nearDetailFade;
+          vec3 sheenN = broadSheenNormal(xz, uTime, distFade) * uUseSheen * (0.25 + 0.75 * nearDetailFade);
+          vec4 wake = evalBoatWake(xz, uBoatPos, uBoatYaw, uBoatScale, uBoatMotion, uTime);
+          vec3 N = normalize(ws.normal + dualN + sheenN + wake.xyz);
+
+          float NdotV = clamp(dot(N, viewDir), 0.001, 1.0);
+
+          // === Real-time planar reflection anchored cleanly at the boat's waterline ===
+          float boatDist = length(xz - uBoatPos);
+          float nearBoatCalm = smoothstep(0.32, 2.05, boatDist);
+
+          float microRipA = sin(xz.x * 11.5 - xz.y * 8.2 + uTime * 1.45);
+          float microRipB = cos(xz.x * 7.8 + xz.y * 13.1 - uTime * 1.15);
+          float microEnv = exp(-boatDist * 0.34) * nearDetailFade;
+          vec2 microWobble = vec2(microRipA, microRipB) * 0.0085 * microEnv;
+
+          vec2 reflProj = vReflUv.xy / max(vReflUv.w, 0.0001);
+          float waveDistortAmp = mix(0.065, 0.215, distFade) * mix(0.34, 1.0, nearBoatCalm);
+          vec2 distort = (vec2(N.x, N.z * 0.92) * waveDistortAmp + microWobble) * uReflectionDistortion;
+          float stretchY = smoothstep(0.4, 7.2, xz.y) * 0.042 * nearBoatCalm * uReflectionDistortion;
+          vec2 uvSample = clamp(reflProj + distort + vec2(0.0, stretchY), vec2(0.002), vec2(0.998));
+
+          float troughShadow = smoothstep(0.35, -0.55, ws.disp.y / 0.28);
+
+          // Subtle painterly 3-tap liquid softening along wave slope (stronger slightly deeper into troughs)
+          vec2 blurStep = vec2(0.0018 + 0.0022 * abs(N.x), 0.0026 + 0.0032 * troughShadow) * uReflectionDistortion;
+          vec3 reflCenter = texture2D(tDiffuse, uvSample).rgb;
+          vec3 reflLo = texture2D(tDiffuse, clamp(uvSample + blurStep, vec2(0.002), vec2(0.998))).rgb;
+          vec3 reflHi = texture2D(tDiffuse, clamp(uvSample - blurStep, vec2(0.002), vec2(0.998))).rgb;
+          vec3 reflColor = reflCenter * 0.54 + (reflLo + reflHi) * 0.23;
+
+          // === Volumetric water body: velvety navy troughs vs turquoise backlit crests ===
+          float angleDepth = smoothstep(0.02, 0.34, viewDir.y);
+          vec3 baseWater = mix(uWaterMid, uWaterDeep, angleDepth);
+
+          float NdotL = clamp(dot(N, uSunDir), 0.0, 1.0);
+          vec3 shadowTint = vec3(0.025, 0.115, 0.21);
+          vec3 litBody = mix(shadowTint, baseWater * (0.78 + 0.58 * NdotL), 1.0 - troughShadow * 0.42);
+
+          float backLight = pow(clamp(dot(viewDir, -uSunDir + N * 0.50), 0.0, 1.0), 2.8);
+          float crestPeak = pow(clamp(ws.crest, 0.0, 1.35), 1.65);
+          float sssFactor = clamp(crestPeak * (0.45 + 0.55 * backLight), 0.0, 1.0) * smoothstep(0.02, 0.40, N.y) * distFade;
+
+          // Silky analytical underwater light-dapple glow
+          float caustA = 0.5 + 0.5 * sin(xz.x * 1.15 + xz.y * 0.85 - uTime * 1.1 + sin(xz.y * 0.65 + uTime * 0.4) * 1.1);
+          float caustB = 0.5 + 0.5 * cos(xz.x * 0.90 - xz.y * 1.25 + uTime * 0.85 + cos(xz.x * 0.55 - uTime * 0.35) * 1.0);
+          float caustVal = pow(caustA * caustB, 2.2);
+          vec3 caustGlow = vec3(0.30, 0.78, 0.90) * caustVal * smoothstep(0.08, 0.65, NdotL) * nearDetailFade * 0.095;
+
+          vec3 waterBody = litBody + uWaterSSS * sssFactor * 0.72 + caustGlow;
+
+          float reflAbsorb = clamp(0.10 + troughShadow * 0.22 + smoothstep(0.55, 3.8, boatDist) * 0.12, 0.0, 0.42);
+          reflColor = mix(reflColor * (0.94 - troughShadow * 0.12), uWaterDeep * 1.18, reflAbsorb * 0.62);
+
+          // Schlick Fresnel
+          float F0 = 0.04;
+          float fresnel = F0 + (1.0 - F0) * pow(1.0 - NdotV, 4.0);
+          fresnel = clamp(fresnel * (0.84 + 0.16 * (1.0 - troughShadow)), 0.05, 0.90);
+
+          col = mix(waterBody, reflColor, fresnel);
+
+          // Quiet glassy waterline meniscus seam
+          col = mix(col, vec3(0.80, 0.90, 0.95), wake.w * 0.26 * uWaterlineWear);
+
+          // === Silky GGX sun path + visible HDR specular glints + delicate crest micro-sparkles ===
+          vec3 glintSunDir = normalize(vec3(-0.34, 0.30, -0.89));
+          float specSharp = ggxSpecular(N, viewDir, glintSunDir, 0.055);
+          float specBroad = ggxSpecular(N, viewDir, uSunDir, 0.22);
+          vec3 baseSheen = vec3(1.0, 0.96, 0.90) * specBroad * 0.22;
+          vec3 hdrGlint = vec3(1.0, 0.96, 0.88) * min(specSharp * 2.2, 4.5) * uUseGlints;
+
+          vec3 Hcrest = normalize(glintSunDir + viewDir);
+          float crestSpark = pow(max(dot(N, Hcrest), 0.0), 26.0) * smoothstep(0.45, 1.10, ws.crest);
+          float sparkMask = texture2D(uNoiseTex, xz * 0.52 + vec2(uTime * 0.05, -uTime * 0.035)).r;
+          vec3 microSpark = vec3(1.0, 0.97, 0.92) * crestSpark * smoothstep(0.68, 0.94, sparkMask) * nearDetailFade * 0.48 * uUseGlints;
+
+          col += (baseSheen + hdrGlint + microSpark) * (0.40 + 0.60 * distFade);
+
+          // Ocean contact AO grounding the boat cleanly at the waterline
+          float aoStrength = clamp((shMask * 0.54 + seamMask * 0.34) * uWaterlineWear, 0.0, 0.85);
+          col = mix(col, vec3(0.02, 0.09, 0.17), aoStrength * (1.0 - uDesertProgress));
+
+          // Seamless horizon atmospheric fade melting water smoothly into the pale misty sky band
+          vec3 mistyHorizon = mix(uHorizonColor, vec3(0.749, 0.824, 0.855), 0.55);
+          float fogFactor = 1.0 - exp(-pow(max(dist - 36.0, 0.0) * 0.0024, 1.38));
+          fogFactor = clamp(fogFactor, 0.0, 0.97);
+          col = mix(col, mistyHorizon, fogFactor * (1.0 - uDesertProgress));
+        }
 
         // === Beat 3: Ocean-to-Desert surface morph (matching desert.png) ===
         if (uDesertProgress > 0.001) {
           float dp = uDesertProgress;
 
           // Layer A: Organic directional wind ripples running across dune flanks
-          // Stronger domain warp + local direction bend + patchy mask break up stripe tiling
           float angWarp = sin(xz.x * 0.19 - xz.y * 0.15) * 0.38
                         + cos(xz.x * 0.08 + xz.y * 0.23) * 0.26;
           float ca = cos(angWarp);
@@ -389,61 +413,53 @@ export function createWaterPlane(noiseTexture, oceanNormalMap, options = {}) {
           float ripWave = sin(ripPhase) * 0.72 + sin(ripPhase2) * 0.28;
           float ripSlope = (cos(ripPhase) * 0.72 + cos(ripPhase2) * 0.28) * 0.34;
 
-          // Patchy wind-swept mask so ripples live in organic pockets (not uniform stripes)
           float ripPatchRaw = texture2D(uNoiseTex, xz * 0.089).r * 0.6
                             + texture2D(uNoiseTex, mat2(0.62, 0.78, -0.78, 0.62) * (xz * 0.217)).r * 0.4;
           float ripPatch = smoothstep(0.32, 0.76, ripPatchRaw);
 
-          // Ripples catch raking light most cleanly on mid-ground slopes and flanks
-          float slopeMask = smoothstep(0.03, 0.30, length(ws.normal.xz));
+          float slopeMask = smoothstep(0.03, 0.30, length(duneNormal.xz));
           float ripFade = smoothstep(64.0, 4.0, dist) * (0.35 + 0.65 * slopeMask) * (0.28 + 0.72 * ripPatch);
           float ripAmt = ripFade * uSandRippleStrength;
 
-          // Layer B: Tile-free matte granular sand grain (non-harmonic rotated scales + procedural hash)
-          float grainTexA = texture2D(uNoiseTex, xz * 3.17).r;
-          float grainTexB = texture2D(uNoiseTex, mat2(0.76, -0.65, 0.65, 0.76) * (xz * 7.43)).r;
-          float grainTexC = texture2D(uNoiseTex, mat2(0.35, 0.936, -0.936, 0.35) * (xz * 16.81)).r;
-          float microHash = hash21(floor(xz * 140.0));
-          float grainH = (grainTexA * 0.34 + grainTexB * 0.26 + grainTexC * 0.18 + microHash * 0.22) - 0.5;
+          // Layer B: Tile-free matte granular sand grain (skip expensive taps when far away)
           float grainFade = smoothstep(14.0, 1.4, dist) * uSandGrain;
+          float grainH = 0.0;
+          float grainTexA = 0.5;
+          float grainTexB = 0.5;
+          float grainTexC = 0.0;
+          float microHash = 0.5;
+          if (grainFade > 0.01) {
+            grainTexA = texture2D(uNoiseTex, xz * 3.17).r;
+            grainTexB = texture2D(uNoiseTex, mat2(0.76, -0.65, 0.65, 0.76) * (xz * 7.43)).r;
+            grainTexC = texture2D(uNoiseTex, mat2(0.35, 0.936, -0.936, 0.35) * (xz * 16.81)).r;
+            microHash = hash21(floor(xz * 140.0));
+            grainH = (grainTexA * 0.34 + grainTexB * 0.26 + grainTexC * 0.18 + microHash * 0.22) - 0.5;
+          }
 
-          // Combined matte sand normal (broad curved dunes + patchy wind ripples + sand grain)
           vec3 nRip = vec3(ripDir.x, 0.0, ripDir.y) * (ripSlope * ripAmt * 1.35);
           vec3 nGrain = vec3((grainTexA - 0.5) * 0.65 + (microHash - 0.5) * 0.35, 0.0, (grainTexB - 0.5)) * (0.48 * grainFade);
-          vec3 sandN = normalize(ws.normal + nRip + nGrain);
-
-          // Sunlit painterly desert palette converted from sRGB -> LINEAR HDR space
-          // (prevents double-gamma washout when OutputPass applies ACES + sRGB!)
-          vec3 dHighlight = pow(vec3(0.894, 0.835, 0.729), vec3(2.2)); // #E4D5BA
-          vec3 dCrest     = pow(vec3(0.839, 0.765, 0.635), vec3(2.2)); // #D6C3A2
-          vec3 dMid       = pow(vec3(0.741, 0.655, 0.522), vec3(2.2)); // #BDA785
-          vec3 dLeeward   = pow(vec3(0.482, 0.447, 0.380), vec3(2.2)); // #7B7261
-          vec3 dTrough    = pow(vec3(0.320, 0.295, 0.248), vec3(2.2)); // rich warm taupe shadow
+          vec3 sandN = normalize(duneNormal + nRip + nGrain);
 
           // Tighter matte directional shading for crisp sunlit-crest vs cool-leeward ridge contrast
           float sNdotL = dot(sandN, normalize(uSunDir));
           float wrapLight = clamp((sNdotL + 0.10) / 1.10, 0.0, 1.0);
-          float crestBoost = smoothstep(0.22, 0.90, ws.crest);
+          float crestBoost = smoothstep(0.22, 0.90, baseCrest);
 
-          // Tone gradient across shadow trough -> leeward -> mid-slope -> sunlit crest
-          vec3 sandCol = mix(dTrough, dLeeward, smoothstep(0.0, 0.30, wrapLight));
-          sandCol = mix(sandCol, dMid, smoothstep(0.24, 0.62, wrapLight));
-          sandCol = mix(sandCol, dCrest, smoothstep(0.54, 0.88, wrapLight));
-          sandCol = mix(sandCol, dHighlight, clamp(crestBoost * 0.42 + smoothstep(0.78, 1.0, wrapLight) * 0.58, 0.0, 1.0));
+          vec3 sandCol = mix(D_TROUGH, D_LEEWARD, smoothstep(0.0, 0.30, wrapLight));
+          sandCol = mix(sandCol, D_MID, smoothstep(0.24, 0.62, wrapLight));
+          sandCol = mix(sandCol, D_CREST, smoothstep(0.54, 0.88, wrapLight));
+          sandCol = mix(sandCol, D_HIGHLIGHT, clamp(crestBoost * 0.42 + smoothstep(0.78, 1.0, wrapLight) * 0.58, 0.0, 1.0));
 
-          // Stronger tonal ripple relief & granular speckle variation
           sandCol *= 1.0 + ripWave * 0.115 * ripAmt;
           sandCol *= 1.0 + grainH * 0.16 * grainFade;
 
-          // Whisper-subtle matte quartz micro-sparkle right around the foreground boat
           float sparkle = smoothstep(0.84, 0.98, grainTexC) * grainFade * max(sNdotL, 0.0);
-          sandCol += pow(vec3(0.95, 0.89, 0.78), vec3(2.2)) * sparkle * 0.12;
+          sandCol += D_SPARKLE * sparkle * 0.12;
 
-          // Dry sand contact AO hugging the keel (linearized dark taupe, replaces blue wet shadow)
           float dryAO = clamp(shMask * 0.54 + seamMask * 0.48, 0.0, 0.82);
-          sandCol = mix(sandCol, pow(vec3(0.22, 0.19, 0.15), vec3(2.2)), dryAO);
+          sandCol = mix(sandCol, D_DRY_AO, dryAO);
 
-          // Elongated, soft-edged directional cast shadow opposite SUN_DIRECTION (linearized)
+          // Elongated, soft-edged directional cast shadow opposite SUN_DIRECTION
           vec2 sunOpp = normalize(-uSunDir.xz);
           vec2 sunPerp = vec2(-sunOpp.y, sunOpp.x);
           vec2 shOrigin = uBoatPos + sunOpp * (uBoatScale * 1.15);
@@ -454,22 +470,14 @@ export function createWaterPlane(noiseTexture, oceanNormalMap, options = {}) {
           float shWid = uBoatScale * (0.70 + clamp(shAlong / shLen, 0.0, 1.0) * 0.48);
           float castEll = length(vec2(shAlong / shLen, shAcross / shWid));
           float castFade = smoothstep(1.18, 0.16, castEll) * smoothstep(-uBoatScale * 0.65, 0.20, dot(xz - uBoatPos, sunOpp));
-          sandCol = mix(sandCol, pow(vec3(0.24, 0.21, 0.17), vec3(2.2)), castFade * 0.68);
+          sandCol = mix(sandCol, D_CAST_SH, castFade * 0.68);
 
-          // Layer dry cream horizon haze starting further back so mid-ground dunes stack richly
-          vec3 desertHaze = pow(vec3(0.84, 0.79, 0.70), vec3(2.2));
+          // Dry cream horizon haze
           float dFog = 1.0 - exp(-pow(max(dist - 32.0, 0.0) * 0.0072, 1.32));
-          sandCol = mix(sandCol, desertHaze, clamp(dFog, 0.0, 0.88));
+          sandCol = mix(sandCol, D_HAZE, clamp(dFog, 0.0, 0.88));
 
-          // Morph cleanly from wet ocean -> dry matte desert (zero reflection/Fresnel left at dp = 1)
           col = mix(col, sandCol, dp);
         }
-
-        // Seamless horizon atmospheric fade melting water smoothly into the pale misty sky band
-        vec3 mistyHorizon = mix(uHorizonColor, vec3(0.749, 0.824, 0.855), 0.55);
-        float fogFactor = 1.0 - exp(-pow(max(dist - 36.0, 0.0) * 0.0024, 1.38));
-        fogFactor = clamp(fogFactor, 0.0, 0.97);
-        col = mix(col, mistyHorizon, fogFactor * (1.0 - uDesertProgress));
 
         gl_FragColor = vec4(col, 1.0);
         #include <tonemapping_fragment>
@@ -492,6 +500,16 @@ export function createWaterPlane(noiseTexture, oceanNormalMap, options = {}) {
   reflector.position.y = 0.0;
   reflector.material.uniforms.uNoiseTex.value = noiseTexture;
   reflector.material.uniforms.uOceanNormalMap.value = oceanNormalMap;
+
+  // Skip the expensive offscreen planar reflection re-render once fully in desert mode!
+  // Matches the exact 0.999 shader threshold so there is zero frame-to-frame jump.
+  const originalOnBeforeRender = reflector.onBeforeRender;
+  reflector.onBeforeRender = function (...args) {
+    if (reflector.material.uniforms.uDesertProgress.value >= 0.999) {
+      return;
+    }
+    originalOnBeforeRender.apply(this, args);
+  };
 
   return reflector;
 }

@@ -82,6 +82,13 @@ export function createSkyDome() {
 
     const float PI = 3.14159265359;
 
+    // Precomputed linear-space desert sky constants (zero per-pixel pow() cost)
+    const vec3 D_CLOUD_LO = vec3(0.612, 0.531, 0.401);
+    const vec3 D_CLOUD_HI = vec3(0.893, 0.793, 0.612);
+    const vec3 D_SKY_LO   = vec3(0.375, 0.501, 0.547);
+    const vec3 D_SKY_HI   = vec3(0.486, 0.612, 0.646);
+    const vec3 D_MIST     = vec3(0.681, 0.595, 0.456);
+
     void main() {
       vec3 rd = normalize(vWorldDir);
 
@@ -120,23 +127,13 @@ export function createSkyDome() {
       }
 
       // === Desert atmospheric warmth morph (matching desert.png) ===
-      // Linearized colors prevent double-gamma washout before OutputPass (ACES + sRGB).
       if (uDesertProgress > 0.001) {
         float lum = dot(col, vec3(0.299, 0.587, 0.114));
         float cloudMask = smoothstep(0.42, 0.78, lum);
-        vec3 warmCloud = mix(
-          pow(vec3(0.80, 0.75, 0.66), vec3(2.2)),
-          pow(vec3(0.95, 0.90, 0.80), vec3(2.2)),
-          smoothstep(0.48, 0.95, lum)
-        );
-        vec3 dustySky = mix(
-          pow(vec3(0.64, 0.73, 0.76), vec3(2.2)),
-          pow(vec3(0.72, 0.80, 0.82), vec3(2.2)),
-          smoothstep(0.18, 0.65, rd.y)
-        );
+        vec3 warmCloud = mix(D_CLOUD_LO, D_CLOUD_HI, smoothstep(0.48, 0.95, lum));
+        vec3 dustySky = mix(D_SKY_LO, D_SKY_HI, smoothstep(0.18, 0.65, rd.y));
         vec3 desertSky = mix(dustySky, warmCloud, cloudMask * 0.86);
-        vec3 desertMist = pow(vec3(0.84, 0.79, 0.70), vec3(2.2));
-        desertSky = mix(desertSky, desertMist, exp(-abs(rd.y) * 16.0) * 0.58);
+        desertSky = mix(desertSky, D_MIST, exp(-abs(rd.y) * 16.0) * 0.58);
         col = mix(col, desertSky, uDesertProgress * 0.84);
       }
 

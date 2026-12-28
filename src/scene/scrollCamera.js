@@ -38,7 +38,7 @@ export function createScrollCameraController({ camera, heroUiEl }) {
 
   const desert = {
     fov: 22.19,
-    position: new THREE.Vector3(9.285, 1.902, -2.391),
+    position: new THREE.Vector3(9.285, 1.3, -2.391),
     target: new THREE.Vector3(0.027, 0.327, -0.03),
   };
 
