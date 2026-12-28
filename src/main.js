@@ -319,15 +319,16 @@ function renderFrame() {
   }
 
   // Dynamic Depth of Field:
-  //   0.00 -> 0.50: exact preserved Hero -> Side Close-Up ramp
-  //   0.50 -> 1.00: hold subtle softening on distant dunes & clouds while boat + near ripples stay crisp
+  //   0.00 -> split: exact preserved Hero -> Side Close-Up ramp
+  //   split -> 1.00: hold subtle softening on distant dunes & clouds while boat + near ripples stay crisp
+  const split = scrollCamera.getSplit();
   let dofStrength = 0.0;
-  if (p <= 0.5) {
-    const u = p / 0.5;
+  if (p <= split) {
+    const u = p / split;
     const dofT = Math.max(0, Math.min(1, (u - 0.15) / 0.85));
     dofStrength = dofT * dofT * (3 - 2 * dofT);
   } else {
-    const v = (p - 0.5) / 0.5;
+    const v = (p - split) / (1.0 - split);
     dofStrength = 1.0 - v * 0.22;
   }
   // View-space Z distance to the boat's visual center so off-center thirds framing keeps the entire boat sharp

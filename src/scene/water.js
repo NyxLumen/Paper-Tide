@@ -160,17 +160,26 @@ export function createWaterPlane(noiseTexture, oceanNormalMap, options = {}) {
 
       ${waveGLSL}
 
-      // 1. Dual-scrolling mipmapped periodic ocean normal map
+      // 1. Non-harmonic 3-layer rotated scrolling periodic ocean normal map (zero tiling grid!)
       vec3 sampleDualOceanNormal(vec2 xz, float time, float distFade) {
-        vec2 uv1 = xz * 0.14 + vec2(time * 0.028, -time * 0.019);
-        vec2 uv2 = mat2(0.74, -0.67, 0.67, 0.74) * (xz * 0.28) + vec2(-time * 0.036, time * 0.028);
+        vec2 uv1 = xz * 0.137 + vec2(time * 0.026, -time * 0.017);
+        vec2 uv2 = mat2(0.74, -0.67, 0.67, 0.74) * (xz * 0.229) + vec2(-time * 0.031, time * 0.023);
+        vec2 uv3 = mat2(0.32, 0.947, -0.947, 0.32) * (xz * 0.371) + vec2(time * 0.019, time * 0.029);
 
         vec3 n1 = texture2D(uOceanNormalMap, uv1).rgb * 2.0 - 1.0;
         vec3 n2 = texture2D(uOceanNormalMap, uv2).rgb * 2.0 - 1.0;
+        vec3 n3 = texture2D(uOceanNormalMap, uv3).rgb * 2.0 - 1.0;
 
         float detailW = 0.35 + 0.65 * distFade;
-        vec2 slope = (n1.xy * 0.64 + n2.xy * 0.36 * detailW) * (0.35 + 0.65 * distFade);
+        vec2 slope = (n1.xy * 0.50 + n2.xy * 0.32 * detailW + n3.xy * 0.18 * detailW) * (0.35 + 0.65 * distFade);
         return vec3(-slope.x * 0.48, 0.0, -slope.y * 0.48);
+      }
+
+      // Fast procedural hash noise for tile-free close-up sand micro-grain
+      float hash21(vec2 p) {
+        p = fract(p * vec2(123.34, 456.21));
+        p += dot(p, p + 45.32);
+        return fract(p.x * p.y);
       }
 
       // 2. Two broad, silky low-frequency light-sheen swells
@@ -363,32 +372,44 @@ export function createWaterPlane(noiseTexture, oceanNormalMap, options = {}) {
           float dp = uDesertProgress;
 
           // Layer A: Organic directional wind ripples running across dune flanks
-          // Multi-octave rotated world-space sampling avoids any obvious tiling
-          vec2 ripDir = normalize(vec2(0.42, 0.91));
+          // Stronger domain warp + local direction bend + patchy mask break up stripe tiling
+          float angWarp = sin(xz.x * 0.19 - xz.y * 0.15) * 0.38
+                        + cos(xz.x * 0.08 + xz.y * 0.23) * 0.26;
+          float ca = cos(angWarp);
+          float sa = sin(angWarp);
+          vec2 baseRip = normalize(vec2(0.42, 0.91));
+          vec2 ripDir = vec2(baseRip.x * ca - baseRip.y * sa, baseRip.x * sa + baseRip.y * ca);
           vec2 ripPerp = vec2(-ripDir.y, ripDir.x);
-          float warpA = sin(xz.x * 0.82 - xz.y * 0.54) * 0.52
-                      + sin(xz.x * 1.65 + xz.y * 1.18) * 0.28;
-          float warpB = texture2D(uNoiseTex, xz * 0.14).r * 1.35;
-          float ripPhase = dot(xz, ripDir) * 14.5 + warpA * 1.45 + warpB * 1.85;
-          float ripPhase2 = dot(xz, ripDir + ripPerp * 0.14) * 23.0 - warpA * 0.95;
+
+          float warpA = sin(xz.x * 0.71 - xz.y * 0.49) * 0.62
+                      + sin(xz.x * 1.43 + xz.y * 1.11) * 0.34;
+          float warpB = texture2D(uNoiseTex, mat2(0.86, -0.51, 0.51, 0.86) * (xz * 0.113)).r * 1.85;
+          float ripPhase = dot(xz, ripDir) * 14.5 + warpA * 1.75 + warpB * 2.15;
+          float ripPhase2 = dot(xz, ripDir + ripPerp * 0.17) * 23.7 - warpA * 1.15;
           float ripWave = sin(ripPhase) * 0.72 + sin(ripPhase2) * 0.28;
           float ripSlope = (cos(ripPhase) * 0.72 + cos(ripPhase2) * 0.28) * 0.34;
 
+          // Patchy wind-swept mask so ripples live in organic pockets (not uniform stripes)
+          float ripPatchRaw = texture2D(uNoiseTex, xz * 0.089).r * 0.6
+                            + texture2D(uNoiseTex, mat2(0.62, 0.78, -0.78, 0.62) * (xz * 0.217)).r * 0.4;
+          float ripPatch = smoothstep(0.32, 0.76, ripPatchRaw);
+
           // Ripples catch raking light most cleanly on mid-ground slopes and flanks
           float slopeMask = smoothstep(0.03, 0.30, length(ws.normal.xz));
-          float ripFade = smoothstep(64.0, 4.0, dist) * (0.45 + 0.55 * slopeMask);
+          float ripFade = smoothstep(64.0, 4.0, dist) * (0.35 + 0.65 * slopeMask) * (0.28 + 0.72 * ripPatch);
           float ripAmt = ripFade * uSandRippleStrength;
 
-          // Layer B: Fine matte granular sand grain & micro-speckle in the foreground
-          float grainTexA = texture2D(uNoiseTex, xz * 3.85).r;
-          float grainTexB = texture2D(uNoiseTex, mat2(0.80, -0.60, 0.60, 0.80) * (xz * 7.6)).r;
-          float grainTexC = texture2D(uNoiseTex, xz * 15.2).r;
-          float grainH = (grainTexA * 0.45 + grainTexB * 0.35 + grainTexC * 0.20) - 0.5;
+          // Layer B: Tile-free matte granular sand grain (non-harmonic rotated scales + procedural hash)
+          float grainTexA = texture2D(uNoiseTex, xz * 3.17).r;
+          float grainTexB = texture2D(uNoiseTex, mat2(0.76, -0.65, 0.65, 0.76) * (xz * 7.43)).r;
+          float grainTexC = texture2D(uNoiseTex, mat2(0.35, 0.936, -0.936, 0.35) * (xz * 16.81)).r;
+          float microHash = hash21(floor(xz * 140.0));
+          float grainH = (grainTexA * 0.34 + grainTexB * 0.26 + grainTexC * 0.18 + microHash * 0.22) - 0.5;
           float grainFade = smoothstep(14.0, 1.4, dist) * uSandGrain;
 
-          // Combined matte sand normal (broad frozen wave dunes + wind ripples + sand grain)
+          // Combined matte sand normal (broad curved dunes + patchy wind ripples + sand grain)
           vec3 nRip = vec3(ripDir.x, 0.0, ripDir.y) * (ripSlope * ripAmt * 1.35);
-          vec3 nGrain = vec3(grainTexA - 0.5, 0.0, grainTexB - 0.5) * (0.48 * grainFade);
+          vec3 nGrain = vec3((grainTexA - 0.5) * 0.65 + (microHash - 0.5) * 0.35, 0.0, (grainTexB - 0.5)) * (0.48 * grainFade);
           vec3 sandN = normalize(ws.normal + nRip + nGrain);
 
           // Sunlit painterly desert palette converted from sRGB -> LINEAR HDR space

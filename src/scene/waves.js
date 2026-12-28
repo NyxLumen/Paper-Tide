@@ -46,15 +46,32 @@ export function getWaveAttenuation(x, z) {
 }
 
 /**
+ * Smooth low-frequency domain warp & macro amplitude modulation shared identically
+ * between JS buoyancy and GLSL water/dune shaders. Breaks straight repeating wave
+ * lattices into organic, curving swells and irregular desert dunes.
+ */
+function warpWaveXZ(x, z) {
+  return {
+    wx: x + Math.sin(z * 0.17 + x * 0.09) * 1.45 + Math.cos(z * 0.07 - x * 0.13) * 1.85,
+    wz: z + Math.cos(x * 0.15 - z * 0.11) * 1.45 + Math.sin(x * 0.08 + z * 0.14) * 1.85,
+  };
+}
+
+function getMacroAmp(x, z) {
+  return 0.94 + 0.28 * Math.sin(x * 0.085 + z * 0.062 + 0.4) * Math.cos(x * 0.053 - z * 0.091 + 1.1);
+}
+
+/**
  * Evaluates vertical Gerstner displacement at world (x, z, time).
- * Matches `evalGerstner(xz, time).y` in GLSL identically!
+ * Matches `evalOceanWaves(xz, time).disp.y` in GLSL identically!
  */
 export function getWaveHeight(x, z, time) {
-  const att = getWaveAttenuation(x, z);
+  const att = getWaveAttenuation(x, z) * getMacroAmp(x, z);
+  const { wx, wz } = warpWaveXZ(x, z);
   let y = 0.0;
   for (let i = 0; i < OCEAN_WAVES.length; i++) {
     const w = OCEAN_WAVES[i];
-    const theta = (w.dx * x + w.dz * z) * w.freq - time * w.speed + w.phase;
+    const theta = (w.dx * wx + w.dz * wz) * w.freq - time * w.speed + w.phase;
     // Slight trochoidal crest lift: sin + subtle 0.12*cos(2*theta) equivalent via (sin + steep*sin^2)
     const s = Math.sin(theta);
     y += w.amp * (s + 0.16 * (s * s - 0.5));
@@ -108,13 +125,19 @@ float waveAttenuation(vec2 xz) {
   return 1.0 - s;
 }
 
-WaveSample evalOceanWaves(vec2 xz, float time) {
+WaveSample evalOceanWaves(vec2 xzRaw, float time) {
+  // Domain-warp XZ & modulate macro amplitude to break periodic ridge lattices
+  vec2 xz = vec2(
+    xzRaw.x + sin(xzRaw.y * 0.17 + xzRaw.x * 0.09) * 1.45 + cos(xzRaw.y * 0.07 - xzRaw.x * 0.13) * 1.85,
+    xzRaw.y + cos(xzRaw.x * 0.15 - xzRaw.y * 0.11) * 1.45 + sin(xzRaw.x * 0.08 + xzRaw.y * 0.14) * 1.85
+  );
+  float macroAmp = 0.94 + 0.28 * sin(xzRaw.x * 0.085 + xzRaw.y * 0.062 + 0.4) * cos(xzRaw.x * 0.053 - xzRaw.y * 0.091 + 1.1);
   vec3 disp = vec3(0.0);
   float dhdx = 0.0;
   float dhdz = 0.0;
   float jac = 1.0;
 ${dispLines}
-  float att = waveAttenuation(xz);
+  float att = waveAttenuation(xzRaw) * macroAmp;
   WaveSample ws;
   ws.disp = disp * att;
   ws.normal = normalize(vec3(-dhdx * att, 1.0, -dhdz * att));
