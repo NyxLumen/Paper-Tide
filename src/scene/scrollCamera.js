@@ -20,11 +20,12 @@ function softClampMin(value, minValue, knee = 0.08) {
 }
 
 /**
- * Scroll-driven CatmullRomCurve3 camera path:
- *   0.0 -> Exact locked wide Hero view (CAMERA_PRESETS.hero)
- *   0.05..0.35 -> Fade out "PAPER TIDE" title and scroll cue
- *   1.0 -> Low side-profile close-up beside the paper boat, framed on the left third
- *          so open sky and water breathe on the right.
+ * Extended 3-beat scroll-driven CatmullRomCurve3 camera path:
+ *   0.00 -> Exact locked wide Hero view (CAMERA_PRESETS.hero)
+ *   0.025..0.175 -> Fade out "PAPER TIDE" title and scroll cue
+ *   0.00..0.50 -> Exact preserved Hero -> Side Close-Up move & DoF ramp
+ *   0.50..1.00 -> Pull slightly back & higher so the boat sits perched on a
+ *                 foreground dune crest with rolling ridges & wide horizon behind
  */
 export function createScrollCameraController({ camera, heroUiEl }) {
   const hero = CAMERA_PRESETS.hero;
@@ -35,8 +36,14 @@ export function createScrollCameraController({ camera, heroUiEl }) {
     target: new THREE.Vector3(0.025, 0.325, 0.003),
   };
 
-  // Dual splines: camera.position and camera.lookAt
-  const positionCurve = new THREE.CatmullRomCurve3(
+  const desert = {
+    fov: 28,
+    position: new THREE.Vector3(-2.48, 1.34, 4.92),
+    target: new THREE.Vector3(0.04, 0.30, -0.32),
+  };
+
+  // Beat 1 -> Beat 2 splines (0.00 -> 0.50): exact preserved path
+  const positionCurve1 = new THREE.CatmullRomCurve3(
     [
       hero.position.clone(),
       new THREE.Vector3(0.62, 1.02, 4.98),
@@ -48,12 +55,37 @@ export function createScrollCameraController({ camera, heroUiEl }) {
     0.5,
   );
 
-  const targetCurve = new THREE.CatmullRomCurve3(
+  const targetCurve1 = new THREE.CatmullRomCurve3(
     [
       hero.target.clone(),
       new THREE.Vector3(0.02, 0.62, 0.0),
       new THREE.Vector3(0.023, 0.44, 0.002),
       closeup.target.clone(),
+    ],
+    false,
+    'catmullrom',
+    0.5,
+  );
+
+  // Beat 2 -> Beat 3 splines (0.50 -> 1.00): smooth pullback onto desert ridge
+  const positionCurve2 = new THREE.CatmullRomCurve3(
+    [
+      closeup.position.clone(),
+      new THREE.Vector3(-2.30, 1.02, 4.02),
+      new THREE.Vector3(-2.41, 1.21, 4.52),
+      desert.position.clone(),
+    ],
+    false,
+    'catmullrom',
+    0.5,
+  );
+
+  const targetCurve2 = new THREE.CatmullRomCurve3(
+    [
+      closeup.target.clone(),
+      new THREE.Vector3(0.03, 0.32, -0.10),
+      new THREE.Vector3(0.036, 0.31, -0.22),
+      desert.target.clone(),
     ],
     false,
     'catmullrom',
@@ -72,17 +104,19 @@ export function createScrollCameraController({ camera, heroUiEl }) {
 
   function applyHeroFade(p) {
     if (!heroUiEl) return;
-    if (p <= 0.05) {
+    // Remap original 0.05..0.35 onto 0.00..0.50 => 0.025..0.175
+    const localP = p / 0.5;
+    if (localP <= 0.05) {
       heroUiEl.style.opacity = '';
       heroUiEl.style.pointerEvents = '';
       return;
     }
-    const fade = 1.0 - smoothstep(0.05, 0.35, p);
+    const fade = 1.0 - smoothstep(0.05, 0.35, localP);
     heroUiEl.style.opacity = fade.toFixed(4);
     heroUiEl.style.pointerEvents = 'none';
   }
 
-  function update(delta, time, boatY, snap = false) {
+  function update(delta, waveTime, boatY, snap = false) {
     if (snap) {
       progress = targetProgress;
       dampedBoatDeltaY = boatY - baseBoatY;
@@ -104,36 +138,48 @@ export function createScrollCameraController({ camera, heroUiEl }) {
     if (orbitMode) {
       return {
         progress,
+        desertProgress: smoothstep(0.55, 0.95, progress),
         position: camera.position,
         target: _target,
       };
     }
 
     // Exact Hero lock at progress = 0.0
+    let targetFov = hero.fov;
     if (progress <= 0.00001) {
       _pos.copy(hero.position);
       _target.copy(hero.target);
-    } else {
-      positionCurve.getPoint(progress, _pos);
-      targetCurve.getPoint(progress, _target);
+      targetFov = hero.fov;
+    } else if (progress <= 0.5) {
+      const u = progress / 0.5;
+      positionCurve1.getPoint(u, _pos);
+      targetCurve1.getPoint(u, _target);
+      targetFov = hero.fov + (closeup.fov - hero.fov) * smoothstep(0.0, 1.0, u);
 
-      // Blend damped boat vertical tracking smoothly into the close-up
-      const trackWeight = smoothstep(0.35, 1.0, progress);
+      const trackWeight = smoothstep(0.35, 1.0, u);
       _pos.y += dampedBoatDeltaY * trackWeight * 0.85;
       _target.y += dampedBoatDeltaY * trackWeight * 0.55;
+    } else {
+      const v = (progress - 0.5) / 0.5;
+      positionCurve2.getPoint(v, _pos);
+      targetCurve2.getPoint(v, _target);
+      targetFov = closeup.fov + (desert.fov - closeup.fov) * smoothstep(0.0, 1.0, v);
 
-      // Softly clamp camera above the live wave crest at (x, z) so water never clips the lens
-      const waveY = getWaveHeight(_pos.x, _pos.z, time);
+      // Keep vertical boat tracking gently locked through pullback
+      const trackWeight = 1.0 - smoothstep(0.25, 0.95, v) * 0.45;
+      _pos.y += dampedBoatDeltaY * trackWeight * 0.85;
+      _target.y += dampedBoatDeltaY * trackWeight * 0.55;
+    }
+
+    if (progress > 0.00001) {
+      // Softly clamp camera above the live wave/dune crest at (x, z) so surface never clips the lens
+      const waveY = getWaveHeight(_pos.x, _pos.z, waveTime);
       const minClearY = waveY + 0.16;
       _pos.y = softClampMin(_pos.y, minClearY, 0.08);
     }
 
     camera.position.copy(_pos);
     camera.lookAt(_target);
-
-    const targetFov = progress <= 0.00001
-      ? hero.fov
-      : hero.fov + (closeup.fov - hero.fov) * smoothstep(0.0, 1.0, progress);
 
     if (Math.abs(camera.fov - targetFov) > 0.0001) {
       camera.fov = targetFov;
@@ -142,6 +188,7 @@ export function createScrollCameraController({ camera, heroUiEl }) {
 
     return {
       progress,
+      desertProgress: smoothstep(0.55, 0.95, progress),
       position: _pos,
       target: _target,
     };
@@ -155,7 +202,7 @@ export function createScrollCameraController({ camera, heroUiEl }) {
     if (Math.abs(dy) < 0.1) return;
 
     e.preventDefault();
-    targetProgress = Math.max(0, Math.min(1, targetProgress + dy * 0.00068));
+    targetProgress = Math.max(0, Math.min(1, targetProgress + dy * 0.00052));
   }
 
   let touchStartY = null;
@@ -170,7 +217,7 @@ export function createScrollCameraController({ camera, heroUiEl }) {
     touchStartY = y;
     if (Math.abs(dy) < 0.5) return;
     e.preventDefault();
-    targetProgress = Math.max(0, Math.min(1, targetProgress + dy * 0.0022));
+    targetProgress = Math.max(0, Math.min(1, targetProgress + dy * 0.0018));
   }
   function onTouchEnd() {
     touchStartY = null;
@@ -190,11 +237,14 @@ export function createScrollCameraController({ camera, heroUiEl }) {
   }
 
   return {
-    positionCurve,
-    targetCurve,
+    positionCurve: positionCurve1,
+    targetCurve: targetCurve1,
+    positionCurve2,
+    targetCurve2,
     attach,
     update,
     getProgress: () => progress,
+    getDesertProgress: () => smoothstep(0.55, 0.95, progress),
     getTargetProgress: () => targetProgress,
     setProgress(p, immediate = false) {
       const clamped = Math.max(0, Math.min(1, Number(p) || 0));

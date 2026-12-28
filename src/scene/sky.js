@@ -51,6 +51,8 @@ export function createSkyDome() {
     // Vertical span of the 360° horizon belt (radians -> sin(el))
     // Tall monumental proportions so clouds tower upward across the full 360° horizon.
     uVMax: { value: 0.37 },
+    // Ocean -> desert atmospheric warmth morph
+    uDesertProgress: { value: 0.0 },
   };
 
   const vertexShader = /* glsl */ `
@@ -76,6 +78,7 @@ export function createSkyDome() {
     uniform vec3 uZenith;
     uniform float uCenterAz;
     uniform float uVMax;
+    uniform float uDesertProgress;
 
     const float PI = 3.14159265359;
 
@@ -114,6 +117,27 @@ export function createSkyDome() {
       // Below horizon: mirror horizon mist smoothly so grazing reflections stay seamless
       if (rd.y < 0.0) {
         col = mix(seamMist, uBeltTop * 0.72, clamp(-rd.y * 4.5, 0.0, 1.0));
+      }
+
+      // === Desert atmospheric warmth morph (matching desert.png) ===
+      // Linearized colors prevent double-gamma washout before OutputPass (ACES + sRGB).
+      if (uDesertProgress > 0.001) {
+        float lum = dot(col, vec3(0.299, 0.587, 0.114));
+        float cloudMask = smoothstep(0.42, 0.78, lum);
+        vec3 warmCloud = mix(
+          pow(vec3(0.80, 0.75, 0.66), vec3(2.2)),
+          pow(vec3(0.95, 0.90, 0.80), vec3(2.2)),
+          smoothstep(0.48, 0.95, lum)
+        );
+        vec3 dustySky = mix(
+          pow(vec3(0.64, 0.73, 0.76), vec3(2.2)),
+          pow(vec3(0.72, 0.80, 0.82), vec3(2.2)),
+          smoothstep(0.18, 0.65, rd.y)
+        );
+        vec3 desertSky = mix(dustySky, warmCloud, cloudMask * 0.86);
+        vec3 desertMist = pow(vec3(0.84, 0.79, 0.70), vec3(2.2));
+        desertSky = mix(desertSky, desertMist, exp(-abs(rd.y) * 16.0) * 0.58);
+        col = mix(col, desertSky, uDesertProgress * 0.84);
       }
 
       gl_FragColor = vec4(col, 1.0);

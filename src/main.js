@@ -13,6 +13,7 @@ import { createAtmosphereLife } from './scene/atmosphere.js';
 import { createFilmicPass } from './scene/filmicPass.js';
 import { createDoFPass } from './scene/dofPass.js';
 import { createScrollCameraController } from './scene/scrollCamera.js';
+import { createSandDustSystem } from './scene/sandDust.js';
 import { createOrigamiBoat } from './scene/boat.js';
 import { createWaterPlane } from './scene/water.js';
 import { createCameraRig } from './scene/cameraRig.js';
@@ -78,6 +79,9 @@ scene.add(driftingClouds.group);
 
 const atmosphere = createAtmosphereLife();
 scene.add(atmosphere.group);
+
+const sandDust = createSandDustSystem();
+scene.add(sandDust.group);
 
 const birdsCanvas = document.getElementById('birds-overlay');
 const birdsCtx = birdsCanvas ? birdsCanvas.getContext('2d') : null;
@@ -212,38 +216,84 @@ if (params.get('ui') === '0') {
 const forcedTimeParam = params.get('t');
 let manualTime = forcedTimeParam !== null ? Number(forcedTimeParam) : null;
 let elapsedTime = manualTime !== null ? manualTime : 0.0;
+// True wave freeze: accumulate waveTime += delta * waveSpeed so waves NEVER rewind!
+let waveTime = elapsedTime;
+let waveSpeed = 1.0;
 let lastTimestamp = performance.now();
 let prevBoatY = boat.position.y;
 let smoothedMotion = 0.0;
 
-function syncScene(time, delta, snap = false) {
+const _oceanSunColor = new THREE.Color(0xfff1e2);
+const _desertSunColor = new THREE.Color(0xffebd0);
+const _oceanHemiGround = new THREE.Color(0x5c738a);
+const _desertHemiGround = new THREE.Color(0x9c8c73);
+const _oceanFogColor = new THREE.Color(PALETTE.fogColor);
+const _desertFogColor = new THREE.Color(0xddd2be);
+
+const desertState = {
+  override: false,
+  overrideValue: 0.0,
+  sandRippleStrength: 1.0,
+  sandGrain: 1.0,
+  dustOpacity: 1.0,
+};
+
+function getActiveDesertProgress() {
+  if (desertState.override) return desertState.overrideValue;
+  return scrollCamera.getDesertProgress();
+}
+
+function applyDesertAtmosphere(dp) {
+  if (skyDome.material.uniforms && skyDome.material.uniforms.uDesertProgress) {
+    skyDome.material.uniforms.uDesertProgress.value = dp;
+  }
+  const wu = water.material.uniforms;
+  if (wu.uDesertProgress) wu.uDesertProgress.value = dp;
+  if (wu.uSandRippleStrength) wu.uSandRippleStrength.value = desertState.sandRippleStrength;
+  if (wu.uSandGrain) wu.uSandGrain.value = desertState.sandGrain;
+  if (boat.userData.wetUniforms && boat.userData.wetUniforms.uDesertProgress) {
+    boat.userData.wetUniforms.uDesertProgress.value = dp;
+  }
+  sunLight.color.copy(_oceanSunColor).lerp(_desertSunColor, dp);
+  hemiLight.groundColor.copy(_oceanHemiGround).lerp(_desertHemiGround, dp);
+  scene.fog.color.copy(_oceanFogColor).lerp(_desertFogColor, dp);
+}
+
+function syncScene(animTime, wTime, delta, snap = false) {
+  const dp = getActiveDesertProgress();
+  applyDesertAtmosphere(dp);
+
   if (snap) {
-    buoyancy.snap(time);
+    buoyancy.snap(wTime);
     prevBoatY = boat.position.y;
     smoothedMotion = 0.0;
   } else {
-    buoyancy.update(time, delta);
+    buoyancy.update(wTime, delta);
     const dy = Math.abs(boat.position.y - prevBoatY) / Math.max(delta, 0.001);
     prevBoatY = boat.position.y;
     const mAlpha = 1.0 - Math.exp(-Math.min(delta, 0.05) * 4.5);
     smoothedMotion += (Math.min(dy * 2.2, 1.0) - smoothedMotion) * mAlpha;
   }
 
-  // Exact live waterline height under the boat so Reflector mirrors right across the hull seam!
+  // Slight settling offset so the paper keel nestles cleanly into the frozen dune crest
+  const sandSettleY = -0.022 * dp;
   const waterlineY = buoyancy.state.y - BOAT_CONFIG.position.y;
+  boat.position.y = buoyancy.state.y + sandSettleY;
+
   water.position.y = waterlineY;
   water.material.uniforms.uReflPlaneY.value = waterlineY;
-  water.material.uniforms.uTime.value = time;
+  water.material.uniforms.uTime.value = wTime;
   water.material.uniforms.uBoatPos.value.set(boat.position.x, boat.position.z);
   water.material.uniforms.uBoatMotion.value = smoothedMotion;
 
-  // Sync dynamic wet-edge waterline wicking on the paper boat shader
+  // Sync dynamic wet-edge / sandy dust waterline band on the paper boat shader
   if (boat.userData.wetUniforms) {
     boat.userData.wetUniforms.uWaterY.value = waterlineY;
   }
 
-  driftingClouds.update(time);
-  atmosphere.update(time);
+  driftingClouds.update(animTime);
+  atmosphere.update(animTime);
+  sandDust.update(animTime, dp, desertState.dustOpacity);
 }
 
 function renderFrame() {
@@ -268,9 +318,18 @@ function renderFrame() {
     cam.updateMatrixWorld();
   }
 
-    // Dynamic Depth of Field: 0.0 at Hero -> subtle ramp up toward side close-up
-  const dofT = Math.max(0, Math.min(1, (p - 0.15) / 0.85));
-  const dofSmooth = dofT * dofT * (3 - 2 * dofT);
+  // Dynamic Depth of Field:
+  //   0.00 -> 0.50: exact preserved Hero -> Side Close-Up ramp
+  //   0.50 -> 1.00: hold subtle softening on distant dunes & clouds while boat + near ripples stay crisp
+  let dofStrength = 0.0;
+  if (p <= 0.5) {
+    const u = p / 0.5;
+    const dofT = Math.max(0, Math.min(1, (u - 0.15) / 0.85));
+    dofStrength = dofT * dofT * (3 - 2 * dofT);
+  } else {
+    const v = (p - 0.5) / 0.5;
+    dofStrength = 1.0 - v * 0.22;
+  }
   // View-space Z distance to the boat's visual center so off-center thirds framing keeps the entire boat sharp
   cam.getWorldDirection(_camForward);
   const boatCenterY = boat.position.y + 0.28;
@@ -279,7 +338,7 @@ function renderFrame() {
     (boatCenterY - cam.position.y) * _camForward.y +
     (boat.position.z - cam.position.z) * _camForward.z;
   dofPass.uniforms.uFocusDistance.value = Math.max(0.5, viewDist);
-  dofPass.uniforms.uStrength.value = dofEnabled ? dofSmooth : 0.0;
+  dofPass.uniforms.uStrength.value = dofEnabled ? dofStrength : 0.0;
   // Always ensure DoF samples the active readBuffer depthTexture
   if (composer.readBuffer && composer.readBuffer.depthTexture) {
     dofPass.uniforms.tDepth.value = composer.readBuffer.depthTexture;
@@ -298,8 +357,8 @@ function renderFrame() {
   }
 }
 
-syncScene(elapsedTime, 0, true);
-scrollCamera.update(0, elapsedTime, boat.position.y, true);
+syncScene(elapsedTime, waveTime, 0, true);
+scrollCamera.update(0, waveTime, boat.position.y, true);
 renderFrame();
 
 const cameraDebug = createCameraDebugPanel({
@@ -350,11 +409,13 @@ const devControls = createDevControls({
   initialDofEnabled: dofEnabled,
   initialParallaxEnabled: parallaxEnabled,
   lookDev,
+  desertState,
   onProgressScrub(value) {
     scrollCamera.setProgress(value, true);
     if (!scrollCamera.isOrbitMode()) {
-      scrollCamera.update(0, elapsedTime, boat.position.y, true);
+      scrollCamera.update(0, waveTime, boat.position.y, true);
     }
+    syncScene(elapsedTime, waveTime, 0, true);
     renderFrame();
   },
   onOrbitToggle(enabled) {
@@ -368,7 +429,7 @@ const devControls = createDevControls({
       cameraDebug.sync(true);
     } else {
       cameraDebug.setVisible(false);
-      scrollCamera.update(0, elapsedTime, boat.position.y, true);
+      scrollCamera.update(0, waveTime, boat.position.y, true);
     }
     renderFrame();
   },
@@ -387,6 +448,10 @@ const devControls = createDevControls({
     applyLookDev();
     renderFrame();
   },
+  onDesertChange() {
+    syncScene(elapsedTime, waveTime, 0, true);
+    renderFrame();
+  },
 });
 devControls.setVisible(showDebug);
 
@@ -394,7 +459,7 @@ let isReady = false;
 Promise.all([skyReady, driftingClouds.ready]).then(() => {
   isReady = true;
   window.PAPER_TIDE.ready = true;
-  syncScene(elapsedTime, 0, true);
+  syncScene(elapsedTime, waveTime, 0, true);
   renderFrame();
 });
 
@@ -409,16 +474,24 @@ function animate(now) {
 
   if (manualTime === null) {
     elapsedTime += delta;
-    syncScene(elapsedTime, delta, false);
+    // True wave freeze: lerp waveSpeed smoothly from 1.0 -> 0.0 as uDesertProgress goes 0.0 -> 0.5
+    const dp = getActiveDesertProgress();
+    const t = Math.max(0, Math.min(1, dp / 0.5));
+    const targetWaveSpeed = 1.0 - t * t * (3.0 - 2.0 * t);
+    const wsAlpha = 1.0 - Math.exp(-delta * 4.5);
+    waveSpeed += (targetWaveSpeed - waveSpeed) * wsAlpha;
+    if (waveSpeed < 0.001 && targetWaveSpeed === 0) waveSpeed = 0;
+    waveTime += delta * waveSpeed;
+    syncScene(elapsedTime, waveTime, delta, false);
   } else {
-    syncScene(manualTime, 0, true);
+    syncScene(manualTime, manualTime, 0, true);
   }
 
   if (scrollCamera.isOrbitMode()) {
     controls.update();
     cameraRig.position.copy(cameraRig.camera.position);
     cameraRig.target.copy(controls.target);
-    scrollCamera.update(delta, elapsedTime, boat.position.y, false);
+    scrollCamera.update(delta, waveTime, boat.position.y, false);
     cameraDebug.sync();
     devControls.update({
       progress: scrollCamera.getProgress(),
@@ -426,7 +499,7 @@ function animate(now) {
       lookAt: controls.target,
     });
   } else {
-    const camState = scrollCamera.update(delta, elapsedTime, boat.position.y, false);
+    const camState = scrollCamera.update(delta, waveTime, boat.position.y, false);
     cameraRig.position.copy(camState.position);
     cameraRig.target.copy(camState.target);
     controls.target.copy(camState.target);

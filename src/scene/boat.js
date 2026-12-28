@@ -249,6 +249,7 @@ export function createOrigamiBoat() {
     uSunDir: { value: SUN_DIRECTION.clone() },
     uCreaseAO: { value: 1.0 },
     uWaterlineWear: { value: 1.0 },
+    uDesertProgress: { value: 0.0 },
   };
   material.userData.wetUniforms = wetUniforms;
   material.onBeforeCompile = (shader) => {
@@ -256,6 +257,7 @@ export function createOrigamiBoat() {
     shader.uniforms.uSunDir = wetUniforms.uSunDir;
     shader.uniforms.uCreaseAO = wetUniforms.uCreaseAO;
     shader.uniforms.uWaterlineWear = wetUniforms.uWaterlineWear;
+    shader.uniforms.uDesertProgress = wetUniforms.uDesertProgress;
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
@@ -279,6 +281,7 @@ export function createOrigamiBoat() {
         uniform vec3 uSunDir;
         uniform float uCreaseAO;
         uniform float uWaterlineWear;
+        uniform float uDesertProgress;
         varying vec3 vBoatWorldPos;
         varying vec3 vBoatWorldNormal;
         varying vec3 vBoatLocalPos;`,
@@ -294,15 +297,21 @@ export function createOrigamiBoat() {
         float foldAO = clamp((seamProx * 0.14 + innerPocket * 0.34) * uCreaseAO, 0.0, 0.52);
         diffuseColor.rgb *= (1.0 - foldAO);
 
-        // 2. Narrow, subtle damp-waterline band right along the bottom ~3% touching the ocean
+        // 2. Narrow damp-waterline band (ocean) -> subtle dusty sand tint (desert) along bottom ~3%
         float wickNoise = sin(vBoatLocalPos.x * 13.0 + vBoatLocalPos.z * 9.0) * 0.009
                         + sin(vBoatLocalPos.x * 29.0 - vBoatLocalPos.z * 17.0) * 0.004;
         float relWater = vBoatWorldPos.y - uWaterY + wickNoise;
         float wetMask = 1.0 - smoothstep(-0.008, 0.055, relWater);
         float wetRim = exp(-pow(max(relWater, 0.0) - 0.024, 2.0) / 0.00055);
+        float oceanAmt = 1.0 - uDesertProgress;
         vec3 wetTint = vec3(0.68, 0.77, 0.85);
-        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * wetTint, wetMask * 0.62 * uWaterlineWear);
-        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.84, 0.88, 0.92), wetRim * 0.28 * uWaterlineWear);
+        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * wetTint, wetMask * 0.62 * uWaterlineWear * oceanAmt);
+        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.84, 0.88, 0.92), wetRim * 0.28 * uWaterlineWear * oceanAmt);
+
+        // Dusty warm sand grain hugging the bottom ~3% when nestled in the dune crest
+        float sandDustNoise = 0.5 + 0.5 * sin(vBoatLocalPos.x * 46.0 + vBoatLocalPos.z * 38.0);
+        float dustBand = wetMask * (0.58 + 0.42 * sandDustNoise) * uDesertProgress;
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.76, 0.68, 0.55), dustBand * 0.52);
 
         // 3. Subtle warm ivory translucency tint near the thin top peak/edges
         float tipHeight = smoothstep(0.55, 1.28, vBoatLocalPos.y);
@@ -314,10 +323,11 @@ export function createOrigamiBoat() {
         vec3 bViewDir = normalize(cameraPosition - vBoatWorldPos);
         vec3 bN = normalize(vBoatWorldNormal);
 
-        // Cool pale blue ocean bounce softening downward-facing shadow sides
+        // Cool pale blue ocean bounce -> soft warm sandy-beige bounce on shadow sides as desert morphs in
         float downMask = smoothstep(0.28, -0.52, bN.y);
         float shadowSide = 1.0 - clamp(dot(bN, uSunDir) * 0.5 + 0.5, 0.0, 1.0);
-        totalEmissiveRadiance += vec3(0.11, 0.17, 0.24) * downMask * (0.42 + 0.58 * shadowSide) * 0.36;
+        vec3 bounceCol = mix(vec3(0.11, 0.17, 0.24), vec3(0.24, 0.20, 0.15), uDesertProgress);
+        totalEmissiveRadiance += bounceCol * downMask * (0.42 + 0.58 * shadowSide) * 0.36;
 
         // Subtle warm ivory translucency glow near thin top edges catching the light
         float bFresnel = pow(1.0 - clamp(dot(bN, bViewDir), 0.0, 1.0), 2.8);
@@ -331,8 +341,8 @@ export function createOrigamiBoat() {
         `#include <roughnessmap_fragment>
         float rWick = sin(vBoatLocalPos.x * 13.0 + vBoatLocalPos.z * 9.0) * 0.009;
         float rWet = 1.0 - smoothstep(-0.008, 0.052, vBoatWorldPos.y - uWaterY + rWick);
-        // Only the very narrow damp edge lowers roughness slightly; body stays ultra-matte cotton paper
-        roughnessFactor = mix(roughnessFactor, 0.62, rWet * 0.65 * uWaterlineWear);`,
+        // Only the very narrow damp edge lowers roughness slightly in ocean mode; desert stays ultra-matte
+        roughnessFactor = mix(roughnessFactor, 0.62, rWet * 0.65 * uWaterlineWear * (1.0 - uDesertProgress));`,
       );
   };
 

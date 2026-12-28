@@ -87,6 +87,10 @@ export function createWaterPlane(noiseTexture, oceanNormalMap, options = {}) {
       // Live look-dev tuning sliders
       uReflectionDistortion: { value: 1.0 },
       uWaterlineWear: { value: 1.0 },
+      // Beat 3: Ocean-to-Desert morph
+      uDesertProgress: { value: 0.0 },
+      uSandRippleStrength: { value: 1.0 },
+      uSandGrain: { value: 1.0 },
     },
     vertexShader: /* glsl */ `
       uniform mat4 textureMatrix;
@@ -145,6 +149,9 @@ export function createWaterPlane(noiseTexture, oceanNormalMap, options = {}) {
       uniform float uUseGlints;
       uniform float uReflectionDistortion;
       uniform float uWaterlineWear;
+      uniform float uDesertProgress;
+      uniform float uSandRippleStrength;
+      uniform float uSandGrain;
 
       varying vec4 vReflUv;
       varying vec3 vWorldPos;
@@ -349,13 +356,99 @@ export function createWaterPlane(noiseTexture, oceanNormalMap, options = {}) {
         // Tight extra contact shadow right along the hull seam
         float seamMask = smoothstep(1.06, 0.72, sEll);
         float aoStrength = clamp((shMask * 0.54 + seamMask * 0.34) * uWaterlineWear, 0.0, 0.85);
-        col = mix(col, vec3(0.02, 0.09, 0.17), aoStrength);
+        col = mix(col, vec3(0.02, 0.09, 0.17), aoStrength * (1.0 - uDesertProgress));
+
+        // === Beat 3: Ocean-to-Desert surface morph (matching desert.png) ===
+        if (uDesertProgress > 0.001) {
+          float dp = uDesertProgress;
+
+          // Layer A: Organic directional wind ripples running across dune flanks
+          // Multi-octave rotated world-space sampling avoids any obvious tiling
+          vec2 ripDir = normalize(vec2(0.42, 0.91));
+          vec2 ripPerp = vec2(-ripDir.y, ripDir.x);
+          float warpA = sin(xz.x * 0.82 - xz.y * 0.54) * 0.52
+                      + sin(xz.x * 1.65 + xz.y * 1.18) * 0.28;
+          float warpB = texture2D(uNoiseTex, xz * 0.14).r * 1.35;
+          float ripPhase = dot(xz, ripDir) * 14.5 + warpA * 1.45 + warpB * 1.85;
+          float ripPhase2 = dot(xz, ripDir + ripPerp * 0.14) * 23.0 - warpA * 0.95;
+          float ripWave = sin(ripPhase) * 0.72 + sin(ripPhase2) * 0.28;
+          float ripSlope = (cos(ripPhase) * 0.72 + cos(ripPhase2) * 0.28) * 0.34;
+
+          // Ripples catch raking light most cleanly on mid-ground slopes and flanks
+          float slopeMask = smoothstep(0.03, 0.30, length(ws.normal.xz));
+          float ripFade = smoothstep(64.0, 4.0, dist) * (0.45 + 0.55 * slopeMask);
+          float ripAmt = ripFade * uSandRippleStrength;
+
+          // Layer B: Fine matte granular sand grain & micro-speckle in the foreground
+          float grainTexA = texture2D(uNoiseTex, xz * 3.85).r;
+          float grainTexB = texture2D(uNoiseTex, mat2(0.80, -0.60, 0.60, 0.80) * (xz * 7.6)).r;
+          float grainTexC = texture2D(uNoiseTex, xz * 15.2).r;
+          float grainH = (grainTexA * 0.45 + grainTexB * 0.35 + grainTexC * 0.20) - 0.5;
+          float grainFade = smoothstep(14.0, 1.4, dist) * uSandGrain;
+
+          // Combined matte sand normal (broad frozen wave dunes + wind ripples + sand grain)
+          vec3 nRip = vec3(ripDir.x, 0.0, ripDir.y) * (ripSlope * ripAmt * 1.35);
+          vec3 nGrain = vec3(grainTexA - 0.5, 0.0, grainTexB - 0.5) * (0.48 * grainFade);
+          vec3 sandN = normalize(ws.normal + nRip + nGrain);
+
+          // Sunlit painterly desert palette converted from sRGB -> LINEAR HDR space
+          // (prevents double-gamma washout when OutputPass applies ACES + sRGB!)
+          vec3 dHighlight = pow(vec3(0.894, 0.835, 0.729), vec3(2.2)); // #E4D5BA
+          vec3 dCrest     = pow(vec3(0.839, 0.765, 0.635), vec3(2.2)); // #D6C3A2
+          vec3 dMid       = pow(vec3(0.741, 0.655, 0.522), vec3(2.2)); // #BDA785
+          vec3 dLeeward   = pow(vec3(0.482, 0.447, 0.380), vec3(2.2)); // #7B7261
+          vec3 dTrough    = pow(vec3(0.320, 0.295, 0.248), vec3(2.2)); // rich warm taupe shadow
+
+          // Tighter matte directional shading for crisp sunlit-crest vs cool-leeward ridge contrast
+          float sNdotL = dot(sandN, normalize(uSunDir));
+          float wrapLight = clamp((sNdotL + 0.10) / 1.10, 0.0, 1.0);
+          float crestBoost = smoothstep(0.22, 0.90, ws.crest);
+
+          // Tone gradient across shadow trough -> leeward -> mid-slope -> sunlit crest
+          vec3 sandCol = mix(dTrough, dLeeward, smoothstep(0.0, 0.30, wrapLight));
+          sandCol = mix(sandCol, dMid, smoothstep(0.24, 0.62, wrapLight));
+          sandCol = mix(sandCol, dCrest, smoothstep(0.54, 0.88, wrapLight));
+          sandCol = mix(sandCol, dHighlight, clamp(crestBoost * 0.42 + smoothstep(0.78, 1.0, wrapLight) * 0.58, 0.0, 1.0));
+
+          // Stronger tonal ripple relief & granular speckle variation
+          sandCol *= 1.0 + ripWave * 0.115 * ripAmt;
+          sandCol *= 1.0 + grainH * 0.16 * grainFade;
+
+          // Whisper-subtle matte quartz micro-sparkle right around the foreground boat
+          float sparkle = smoothstep(0.84, 0.98, grainTexC) * grainFade * max(sNdotL, 0.0);
+          sandCol += pow(vec3(0.95, 0.89, 0.78), vec3(2.2)) * sparkle * 0.12;
+
+          // Dry sand contact AO hugging the keel (linearized dark taupe, replaces blue wet shadow)
+          float dryAO = clamp(shMask * 0.54 + seamMask * 0.48, 0.0, 0.82);
+          sandCol = mix(sandCol, pow(vec3(0.22, 0.19, 0.15), vec3(2.2)), dryAO);
+
+          // Elongated, soft-edged directional cast shadow opposite SUN_DIRECTION (linearized)
+          vec2 sunOpp = normalize(-uSunDir.xz);
+          vec2 sunPerp = vec2(-sunOpp.y, sunOpp.x);
+          vec2 shOrigin = uBoatPos + sunOpp * (uBoatScale * 1.15);
+          vec2 shRel = xz - shOrigin;
+          float shAlong = dot(shRel, sunOpp);
+          float shAcross = dot(shRel, sunPerp);
+          float shLen = uBoatScale * 3.2;
+          float shWid = uBoatScale * (0.70 + clamp(shAlong / shLen, 0.0, 1.0) * 0.48);
+          float castEll = length(vec2(shAlong / shLen, shAcross / shWid));
+          float castFade = smoothstep(1.18, 0.16, castEll) * smoothstep(-uBoatScale * 0.65, 0.20, dot(xz - uBoatPos, sunOpp));
+          sandCol = mix(sandCol, pow(vec3(0.24, 0.21, 0.17), vec3(2.2)), castFade * 0.68);
+
+          // Layer dry cream horizon haze starting further back so mid-ground dunes stack richly
+          vec3 desertHaze = pow(vec3(0.84, 0.79, 0.70), vec3(2.2));
+          float dFog = 1.0 - exp(-pow(max(dist - 32.0, 0.0) * 0.0072, 1.32));
+          sandCol = mix(sandCol, desertHaze, clamp(dFog, 0.0, 0.88));
+
+          // Morph cleanly from wet ocean -> dry matte desert (zero reflection/Fresnel left at dp = 1)
+          col = mix(col, sandCol, dp);
+        }
 
         // Seamless horizon atmospheric fade melting water smoothly into the pale misty sky band
         vec3 mistyHorizon = mix(uHorizonColor, vec3(0.749, 0.824, 0.855), 0.55);
         float fogFactor = 1.0 - exp(-pow(max(dist - 36.0, 0.0) * 0.0024, 1.38));
         fogFactor = clamp(fogFactor, 0.0, 0.97);
-        col = mix(col, mistyHorizon, fogFactor);
+        col = mix(col, mistyHorizon, fogFactor * (1.0 - uDesertProgress));
 
         gl_FragColor = vec4(col, 1.0);
         #include <tonemapping_fragment>

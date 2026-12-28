@@ -174,11 +174,13 @@ export function createDevControls({
   initialDofEnabled = true,
   initialParallaxEnabled = true,
   lookDev = null,
+  desertState = null,
   onProgressScrub,
   onOrbitToggle,
   onDofToggle,
   onParallaxToggle,
   onLookDevChange,
+  onDesertChange,
 }) {
   injectStyles();
 
@@ -339,6 +341,88 @@ export function createDevControls({
     }
 
     body.appendChild(ldSection);
+  }
+
+  // Beat 3: Desert morph override + tuning sliders
+  if (desertState) {
+    const dSection = document.createElement('div');
+    dSection.style.display = 'flex';
+    dSection.style.flexDirection = 'column';
+    dSection.style.gap = '6px';
+    dSection.style.paddingTop = '6px';
+    dSection.style.borderTop = '1px solid rgba(255, 255, 255, 0.08)';
+
+    const ovLabel = document.createElement('label');
+    ovLabel.className = 'pt-dev-check';
+    const ovLeft = document.createElement('span');
+    ovLeft.className = 'pt-dev-check-left';
+    const ovInput = document.createElement('input');
+    ovInput.type = 'checkbox';
+    ovInput.checked = Boolean(desertState.override);
+    ovLeft.append(ovInput, document.createTextNode('desertOverride'));
+    const ovVal = document.createElement('span');
+    ovVal.className = 'pt-dev-fps';
+    ovVal.textContent = Number(desertState.overrideValue).toFixed(2);
+    ovLabel.append(ovLeft, ovVal);
+
+    const ovSlider = document.createElement('input');
+    ovSlider.type = 'range';
+    ovSlider.className = 'pt-dev-slider';
+    ovSlider.min = '0';
+    ovSlider.max = '1';
+    ovSlider.step = '0.01';
+    ovSlider.value = String(desertState.overrideValue);
+    ovSlider.disabled = !desertState.override;
+
+    ovInput.addEventListener('change', () => {
+      desertState.override = ovInput.checked;
+      ovSlider.disabled = !ovInput.checked;
+      if (onDesertChange) onDesertChange('override', ovInput.checked);
+    });
+    ovSlider.addEventListener('input', () => {
+      const v = Number(ovSlider.value);
+      desertState.overrideValue = v;
+      ovVal.textContent = v.toFixed(2);
+      if (onDesertChange) onDesertChange('overrideValue', v);
+    });
+    dSection.append(ovLabel, ovSlider);
+
+    const dSpecs = [
+      ['sandRippleStrength', 'sandRippleStrength', 0, 2.5, 0.05, 2],
+      ['sandGrain', 'sandGrain', 0, 2.5, 0.05, 2],
+      ['dustOpacity', 'dustOpacity', 0, 2.0, 0.05, 2],
+    ];
+    for (const [key, label, min, max, step, digits] of dSpecs) {
+      const wrap = document.createElement('div');
+      const head = document.createElement('div');
+      head.className = 'pt-dev-row-head';
+      head.style.marginBottom = '2px';
+      const nameEl = document.createElement('span');
+      nameEl.textContent = label;
+      const valEl = document.createElement('span');
+      valEl.style.fontFamily = 'ui-monospace, SFMono-Regular, Menlo, monospace';
+      valEl.textContent = Number(desertState[key]).toFixed(digits);
+      head.append(nameEl, valEl);
+
+      const s = document.createElement('input');
+      s.type = 'range';
+      s.className = 'pt-dev-slider';
+      s.min = String(min);
+      s.max = String(max);
+      s.step = String(step);
+      s.value = String(desertState[key]);
+      s.addEventListener('input', () => {
+        const v = Number(s.value);
+        desertState[key] = v;
+        valEl.textContent = v.toFixed(digits);
+        if (onDesertChange) onDesertChange(key, v);
+      });
+
+      wrap.append(head, s);
+      dSection.appendChild(wrap);
+    }
+
+    body.appendChild(dSection);
   }
 
   panel.append(header, body);
