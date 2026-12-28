@@ -232,7 +232,7 @@ export function createOrigamiBoat() {
     color: new THREE.Color(PALETTE.paperBase),
     map: paperTextures.map,
     bumpMap: paperTextures.bumpMap,
-    bumpScale: 0.012,
+    bumpScale: 0.015,
     roughnessMap: paperTextures.roughnessMap,
     roughness: 0.92,
     metalness: 0.0,
@@ -240,6 +240,63 @@ export function createOrigamiBoat() {
     flatShading: true,
     side: THREE.FrontSide,
   });
+
+  // Dynamic wet-edge waterline wicking, damp paper gloss drop, and subtle micro crease depth
+  const wetUniforms = {
+    uWaterY: { value: 0.0 },
+  };
+  material.userData.wetUniforms = wetUniforms;
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uWaterY = wetUniforms.uWaterY;
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vBoatWorldPos;
+        varying vec3 vBoatLocalPos;`,
+      )
+      .replace(
+        '#include <worldpos_vertex>',
+        `#include <worldpos_vertex>
+        vBoatLocalPos = position;
+        vBoatWorldPos = (modelMatrix * vec4(position, 1.0)).xyz;`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform float uWaterY;
+        varying vec3 vBoatWorldPos;
+        varying vec3 vBoatLocalPos;`,
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        // Organic capillary wicking tide mark along the paper keel where seawater laps it
+        float wickNoise = sin(vBoatLocalPos.x * 13.0 + vBoatLocalPos.z * 9.0) * 0.016
+                        + sin(vBoatLocalPos.x * 29.0 - vBoatLocalPos.z * 17.0) * 0.008;
+        float relWater = vBoatWorldPos.y - uWaterY + wickNoise;
+        float wetMask = 1.0 - smoothstep(-0.015, 0.135, relWater);
+        float wetRim = exp(-pow(max(relWater, 0.0) - 0.045, 2.0) / 0.0018);
+
+        // Damp cotton paper turns slightly darker & cooler slate-blue
+        vec3 wetTint = vec3(0.62, 0.72, 0.81);
+        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * wetTint, wetMask * 0.78);
+        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.82, 0.86, 0.90), wetRim * 0.35);
+
+        // Subtle warm-cream micro paper crease accent near top folded edges & sail apex
+        float tipHeight = smoothstep(0.55, 1.28, vBoatLocalPos.y);
+        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.04, 1.015, 0.99), tipHeight * 0.38);`,
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+        float rWick = sin(vBoatLocalPos.x * 13.0 + vBoatLocalPos.z * 9.0) * 0.016;
+        float rWet = 1.0 - smoothstep(-0.015, 0.125, vBoatWorldPos.y - uWaterY + rWick);
+        // Wet paper develops a softer damp sheen compared to dry matte cotton fibers
+        roughnessFactor = mix(roughnessFactor, 0.44, rWet * 0.72);`,
+      );
+  };
 
   const boatMesh = new THREE.Mesh(geometry, material);
   boatMesh.name = 'OrigamiBoatMesh';
@@ -267,13 +324,15 @@ export function createOrigamiBoat() {
   const creaseGeo = new THREE.BufferGeometry();
   creaseGeo.setAttribute('position', new THREE.BufferAttribute(creasePoints, 3));
   const creaseMat = new THREE.LineBasicMaterial({
-    color: 0x3b546b,
+    color: 0x354f67,
     transparent: true,
-    opacity: 0.56,
+    opacity: 0.68,
   });
   const creaseLines = new THREE.LineSegments(creaseGeo, creaseMat);
   creaseLines.name = 'OrigamiCreaseSeam';
   group.add(creaseLines);
+
+  group.userData.wetUniforms = wetUniforms;
 
   group.position.copy(BOAT_CONFIG.position);
   group.rotation.set(BOAT_CONFIG.rotationX, BOAT_CONFIG.rotationY, BOAT_CONFIG.rotationZ);

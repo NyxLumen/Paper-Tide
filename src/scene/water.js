@@ -45,12 +45,12 @@ function createAdaptiveWaterGeometry(maxRadius = 900, radialSegs = 128, ringSegs
 }
 
 /**
- * Realistic ocean shader with toggleable layers so each visual upgrade can be
- * compared live:
- *   - uUseNormals: seamless periodic mipmapped dual ocean normal map
- *   - uUseFoam: crisp hull-hugging meniscus ribbon + delicate lacy crest foam
- *   - uUseSheen: 2 broad silky low-frequency sheen swells
- *   - uUseGlints: bright HDR (>1.0) specular path feeding UnrealBloomPass
+ * Realistic ocean shader with:
+ *   - Wave-height-synced Reflector plane (`uReflPlaneY`) eliminating the floating gap
+ *     between the bobbing boat and its reflection on wave crests & troughs
+ *   - Delicate concentric ripples + soft trailing Kelvin V-wake behind the stern
+ *   - Rotated hull-hugging contact AO grounding the boat solidly in bright cloud reflections
+ *   - Seamless dual-scrolling ocean normal map, broad sheen swells, and HDR sun glint bloom
  */
 export function createWaterPlane(noiseTexture, oceanNormalMap, options = {}) {
   const width = options.width || 1280;
@@ -75,16 +75,20 @@ export function createWaterPlane(noiseTexture, oceanNormalMap, options = {}) {
       uBoatPos: { value: new THREE.Vector2(0.0, 0.0) },
       uBoatYaw: { value: BOAT_CONFIG.rotationY },
       uBoatScale: { value: BOAT_CONFIG.scale },
+      uBoatMotion: { value: 0.0 },
+      // Tracks reflector.position.y (live waterline height at boat) so world wave Y stays fixed
+      uReflPlaneY: { value: 0.0 },
       uTime: { value: 0.0 },
-      // Live comparison toggles
+      // Approved water layers
       uUseNormals: { value: 1.0 },
-      uUseFoam: { value: 1.0 },
+      uUseFoam: { value: 0.0 },
       uUseSheen: { value: 1.0 },
       uUseGlints: { value: 1.0 },
     },
     vertexShader: /* glsl */ `
       uniform mat4 textureMatrix;
       uniform float uTime;
+      uniform float uReflPlaneY;
 
       varying vec4 vReflUv;
       varying vec3 vWorldPos;
@@ -100,15 +104,18 @@ export function createWaterPlane(noiseTexture, oceanNormalMap, options = {}) {
         WaveSample ws = evalOceanWaves(flatWorld.xz, uTime);
         vCrest = ws.crest;
 
+        // Compensate local Z by -uReflPlaneY so world Y of every wave vertex stays locked
+        // to exact Gerstner height while the Reflector mirror plane rides with the boat!
         vec3 displaced = vec3(
           position.x + ws.disp.x,
           position.y - ws.disp.z,
-          position.z + ws.disp.y
+          position.z + ws.disp.y - uReflPlaneY
         );
         vec4 worldPos = modelMatrix * vec4(displaced, 1.0);
         vWorldPos = worldPos.xyz;
 
-        vReflUv = textureMatrix * vec4(position, 1.0);
+        // Project displaced horizontal coords onto the live mirror plane (z = 0 in reflector local space)
+        vReflUv = textureMatrix * vec4(displaced.xy, 0.0, 1.0);
         gl_Position = projectionMatrix * viewMatrix * worldPos;
       }
     `,
@@ -126,6 +133,7 @@ export function createWaterPlane(noiseTexture, oceanNormalMap, options = {}) {
       uniform vec2 uBoatPos;
       uniform float uBoatYaw;
       uniform float uBoatScale;
+      uniform float uBoatMotion;
       uniform float uTime;
 
       uniform float uUseNormals;
@@ -140,22 +148,7 @@ export function createWaterPlane(noiseTexture, oceanNormalMap, options = {}) {
 
       ${waveGLSL}
 
-      float sampleNoise(vec2 p) {
-        return texture2D(uNoiseTex, p).r;
-      }
-
-      float fbmSmooth(vec2 p) {
-        float v = 0.0;
-        float a = 0.52;
-        for (int i = 0; i < 3; i++) {
-          v += a * sampleNoise(p);
-          p = p * 2.04 + vec2(0.19, 0.37);
-          a *= 0.46;
-        }
-        return v;
-      }
-
-      // 1. Dual-scrolling mipmapped periodic ocean normal map — visibly crisp liquid ocean facets!
+      // 1. Dual-scrolling mipmapped periodic ocean normal map
       vec3 sampleDualOceanNormal(vec2 xz, float time, float distFade) {
         vec2 uv1 = xz * 0.14 + vec2(time * 0.028, -time * 0.019);
         vec2 uv2 = mat2(0.74, -0.67, 0.67, 0.74) * (xz * 0.28) + vec2(-time * 0.036, time * 0.028);
@@ -168,7 +161,7 @@ export function createWaterPlane(noiseTexture, oceanNormalMap, options = {}) {
         return vec3(-slope.x * 0.48, 0.0, -slope.y * 0.48);
       }
 
-      // 2. Two broad, silky low-frequency light-sheen swells (visibly sculpts rolling wave faces!)
+      // 2. Two broad, silky low-frequency light-sheen swells
       vec3 broadSheenNormal(vec2 xz, float time, float distFade) {
         vec2 d1 = normalize(vec2(0.78, 0.62));
         vec2 d2 = normalize(vec2(-0.54, 0.84));
@@ -177,6 +170,60 @@ export function createWaterPlane(noiseTexture, oceanNormalMap, options = {}) {
         vec2 g = d1 * cos(p1) * 0.135 + d2 * cos(p2) * 0.090;
         g *= 0.32 + 0.68 * distFade;
         return vec3(-g.x, 0.0, -g.y);
+      }
+
+      // 3. Soft organic concentric hull ripples + liquid normal-only trailing V-wake
+      // (Purely normal-perturbed & gently wave-warped — zero straight painted white stripes!)
+      vec4 evalBoatWake(vec2 xz, vec2 boatPos, float boatYaw, float scale, float motion, float time) {
+        // Transform into boat-local XZ where -X = bow, +X = stern (matches Boat rotationY)
+        float c = cos(boatYaw);
+        float s = sin(boatYaw);
+        vec2 d = xz - boatPos;
+        vec2 local = vec2(d.x * c - d.y * s, d.x * s + d.y * c);
+
+        // Soft elliptical hull distance so rings hug the boat's sleek shape
+        vec2 ell = local / vec2(scale * 1.52, scale * 0.58);
+        float hullR = length(ell);
+        float rOuter = max(hullR - 0.88, 0.0);
+
+        // Subtle organic warp so ripples curve organically with the swells (never rigid rings)
+        float ang = atan(local.y, local.x);
+        float warp = sin(ang * 3.0 + rOuter * 1.8 - time * 0.55) * 0.14
+                   + sin(local.x * 2.4 - local.y * 3.1 + time * 0.7) * 0.08;
+        float rWarped = max(rOuter + warp * smoothstep(0.0, 0.6, rOuter), 0.0);
+
+        // Concentric breathing ripples radiating slowly outward, modulated softly by wave heave
+        float energy = 0.62 + clamp(motion * 0.75, 0.0, 0.45);
+        float ringEnv = smoothstep(0.0, 0.35, rOuter) * exp(-rOuter * 0.78) * energy;
+        float phase = rWarped * 6.8 - time * 2.05;
+        float ringSlope = cos(phase) * ringEnv * 0.095;
+        vec2 radialDir = normalize(local + vec2(0.0001));
+        vec2 wakeGradLocal = radialDir * ringSlope;
+
+        // Soft, curved, wave-broken Kelvin V-wake (normal refraction ONLY — no chalky white rays!)
+        float trailX = local.x - scale * 0.62;
+        if (trailX > 0.0) {
+          float bend = sin(trailX * 1.45 - time * 1.35) * 0.085 + cos(trailX * 2.6 - time * 0.9) * 0.035;
+          float halfWidth = 0.16 + trailX * 0.32;
+          float distToArm = abs(abs(local.y + bend) - halfWidth);
+          float armBand = exp(-distToArm * distToArm / (0.048 + trailX * 0.065));
+          float trailFade = smoothstep(0.0, 0.65, trailX) * exp(-trailX * 0.62);
+          float armWave = cos(distToArm * 11.5 - time * 2.4 + trailX * 2.8);
+          float armSlope = armWave * armBand * trailFade * 0.068;
+          float sideSign = (local.y + bend) >= 0.0 ? 1.0 : -1.0;
+          wakeGradLocal += vec2(-0.30, sideSign) * armSlope;
+        }
+
+        // Crisp hairline water-contact meniscus right where seawater kisses the paper keel (no milky fog)
+        float keelKiss = exp(-pow(hullR - 0.96, 2.0) / 0.014) * 0.18;
+        float wakeCrest = keelKiss * (0.65 + 0.35 * sin(time * 2.2 + ang * 2.0));
+
+        // Rotate gradient back to world XZ
+        vec2 gradWorld = vec2(
+          wakeGradLocal.x * c + wakeGradLocal.y * s,
+          -wakeGradLocal.x * s + wakeGradLocal.y * c
+        );
+        return vec4(-gradWorld.x, 0.0, -gradWorld.y, clamp(wakeCrest, 0.0, 0.25));
       }
 
       // GGX / Trowbridge-Reitz microfacet specular
@@ -203,15 +250,21 @@ export function createWaterPlane(noiseTexture, oceanNormalMap, options = {}) {
         WaveSample ws = evalOceanWaves(xz, uTime);
         vec3 dualN = sampleDualOceanNormal(xz, uTime, distFade) * uUseNormals;
         vec3 sheenN = broadSheenNormal(xz, uTime, distFade) * uUseSheen;
-        vec3 N = normalize(ws.normal + dualN + sheenN);
+        vec4 wake = evalBoatWake(xz, uBoatPos, uBoatYaw, uBoatScale, uBoatMotion, uTime);
+        vec3 N = normalize(ws.normal + dualN + sheenN + wake.xyz);
 
         float NdotV = clamp(dot(N, viewDir), 0.001, 1.0);
 
-        // === Real-time planar reflection warped by wave slopes + dual normal map ===
+        // === Real-time planar reflection anchored cleanly at the boat's waterline ===
+        // Softly calm reflection UV distortion right around the hull contact seam so the
+        // boat's reflected bow/stern stays physically glued to the actual keel with zero gap!
+        float boatDist = length(xz - uBoatPos);
+        float nearBoatCalm = smoothstep(0.45, 2.25, boatDist);
+
         vec2 reflProj = vReflUv.xy / max(vReflUv.w, 0.0001);
-        float waveDistortAmp = mix(0.055, 0.20, distFade);
-        vec2 distort = vec2(N.x, N.z * 0.90) * waveDistortAmp;
-        float stretchY = smoothstep(0.4, 7.2, xz.y) * 0.045;
+        float waveDistortAmp = mix(0.055, 0.19, distFade) * mix(0.20, 1.0, nearBoatCalm);
+        vec2 distort = vec2(N.x, N.z * 0.88) * waveDistortAmp;
+        float stretchY = smoothstep(0.4, 7.2, xz.y) * 0.045 * nearBoatCalm;
         vec2 uvSample = clamp(reflProj + distort + vec2(0.0, stretchY), vec2(0.002), vec2(0.998));
         vec3 reflColor = texture2D(tDiffuse, uvSample).rgb;
 
@@ -236,8 +289,10 @@ export function createWaterPlane(noiseTexture, oceanNormalMap, options = {}) {
 
         vec3 col = mix(waterBody, reflColor, fresnel);
 
+        // Whisper-light delicate wake sheen (airy aqua-white meniscus, NOT heavy foam!)
+        col = mix(col, vec3(0.84, 0.92, 0.96), wake.w * 0.36);
+
         // === Silky GGX sun path + visible HDR specular glints feeding UnrealBloomPass ===
-        // Place specular sun reflection slightly forward-left so glints dance visibly across waves!
         vec3 glintSunDir = normalize(vec3(-0.34, 0.30, -0.89));
         float specSharp = ggxSpecular(N, viewDir, glintSunDir, 0.055);
         float specBroad = ggxSpecular(N, viewDir, uSunDir, 0.22);
@@ -245,10 +300,14 @@ export function createWaterPlane(noiseTexture, oceanNormalMap, options = {}) {
         vec3 hdrGlint = vec3(1.0, 0.96, 0.88) * min(specSharp * 2.2, 4.5) * uUseGlints;
         col += (baseSheen + hdrGlint) * (0.40 + 0.60 * distFade);
 
-        // Subtle crisp dark contact occlusion directly under the bobbing paper boat hull
-        vec2 shRel = (xz - (uBoatPos + vec2(0.04, 0.06))) * vec2(1.05, 3.1);
-        float shMask = smoothstep(1.30, 0.18, length(shRel));
-        col = mix(col, vec3(0.04, 0.13, 0.22), shMask * 0.62);
+        // Rotated crisp hull-hugging contact AO grounding the boat even over bright cloud reflections
+        float cy = cos(uBoatYaw);
+        float sy = sin(uBoatYaw);
+        vec2 sd = xz - (uBoatPos + vec2(0.03, 0.04));
+        vec2 sLocal = vec2(sd.x * cy - sd.y * sy, sd.x * sy + sd.y * cy);
+        float sEll = length(sLocal / vec2(uBoatScale * 1.95, uBoatScale * 0.86));
+        float shMask = smoothstep(1.38, 0.18, sEll);
+        col = mix(col, vec3(0.03, 0.11, 0.19), shMask * 0.68);
 
         // Seamless horizon atmospheric fade melting water smoothly into the painted sky mist
         float fogFactor = 1.0 - exp(-pow(max(dist - 46.0, 0.0) * 0.0020, 1.45));
@@ -263,7 +322,7 @@ export function createWaterPlane(noiseTexture, oceanNormalMap, options = {}) {
   };
 
   const reflector = new Reflector(geometry, {
-    clipBias: 0.003,
+    clipBias: 0.002,
     textureWidth: width,
     textureHeight: height,
     color: 0xffffff,

@@ -61,7 +61,7 @@ export const CAMERA_PRESETS = {
 
 export const BOAT_CONFIG = {
   // Slightly submerged waterline so hull meets its reflection cleanly with zero floating gap
-  position: new THREE.Vector3(0, -0.025, 0),
+  position: new THREE.Vector3(0, -0.042, 0),
   // Boat length runs along local X (-X = left bow, +X = right stern).
   // Negative Y yaw (-0.56 rad / ~-32°) swings left bow AWAY to back-left (-Z)
   // and right stern CLOSER to front-right (+Z), revealing the inner folded pocket.

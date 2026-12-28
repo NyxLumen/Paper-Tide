@@ -9,6 +9,8 @@ import { BOAT_CONFIG, PALETTE, SUN_DIRECTION } from './scene/constants.js';
 import { createNoiseTexture, createOceanNormalMap } from './scene/noise.js';
 import { createSkyDome } from './scene/sky.js';
 import { createDriftingClouds } from './scene/driftingClouds.js';
+import { createAtmosphereLife } from './scene/atmosphere.js';
+import { createFilmicPass } from './scene/filmicPass.js';
 import { createOrigamiBoat } from './scene/boat.js';
 import { createWaterPlane } from './scene/water.js';
 import { createCameraRig } from './scene/cameraRig.js';
@@ -35,7 +37,7 @@ const scene = new THREE.Scene();
 scene.background = new THREE.Color(PALETTE.skyHorizon);
 scene.fog = new THREE.FogExp2(PALETTE.fogColor, 0.0008);
 
-// === Lighting (preserved identically from locked frame) ===
+// === Lighting ===
 const sunLight = new THREE.DirectionalLight(0xfff6ee, 2.48);
 sunLight.position.copy(SUN_DIRECTION).multiplyScalar(32);
 sunLight.castShadow = true;
@@ -70,6 +72,9 @@ scene.add(skyDome);
 const driftingClouds = createDriftingClouds();
 scene.add(driftingClouds.group);
 
+const atmosphere = createAtmosphereLife();
+scene.add(atmosphere.group);
+
 const boat = createOrigamiBoat();
 scene.add(boat);
 
@@ -83,7 +88,7 @@ scene.add(water);
 
 const cameraRig = createCameraRig(window.innerWidth / window.innerHeight);
 
-// === Post-Processing HDR Bloom Pipeline (high threshold so only sunlit water glints bloom!) ===
+// === Post-Processing Pipeline: HDR Bloom -> Output (ACES + sRGB) -> Filmic Grade & Subtle Vignette ===
 const composerRT = new THREE.WebGLRenderTarget(
   Math.floor(window.innerWidth * dpr),
   Math.floor(window.innerHeight * dpr),
@@ -95,16 +100,19 @@ composer.addPass(renderPass);
 
 const bloomPass = new UnrealBloomPass(
   new THREE.Vector2(window.innerWidth, window.innerHeight),
-  0.38, // clearly visible cinematic sun-glint bloom
-  0.62, // soft halo radius
-  0.88, // catches bright sunlit wave glints cleanly
+  0.38,
+  0.62,
+  0.88,
 );
 composer.addPass(bloomPass);
 
 const outputPass = new OutputPass();
 composer.addPass(outputPass);
 
-// Live comparison effect states (wired to UI toggles + window.PAPER_TIDE.setEffects)
+const filmicPass = createFilmicPass();
+composer.addPass(filmicPass);
+
+// Approved water settings baked on (still toggleable via window.PAPER_TIDE.setEffects)
 const effects = {
   normals: true,
   bloom: true,
@@ -132,93 +140,24 @@ controls.maxDistance = 40;
 controls.maxPolarAngle = Math.PI * 0.65;
 controls.update();
 
-// Live HUD + Toggles
-const hudPos = document.getElementById('cam-pos');
-const hudTarget = document.getElementById('cam-target');
-const hudDist = document.getElementById('cam-dist');
-const hudAngles = document.getElementById('cam-angles');
-const hudFov = document.getElementById('cam-fov');
-const hudFovVal = document.getElementById('cam-fov-val');
-const hudReset = document.getElementById('cam-reset');
-const hudCopy = document.getElementById('cam-copy');
+// === Gentle Mouse Parallax (offset applied purely during render so OrbitControls never drifts) ===
+const pointerTarget = new THREE.Vector2(0, 0);
+const pointerCurrent = new THREE.Vector2(0, 0);
+const _savedCamPos = new THREE.Vector3();
+const _camForward = new THREE.Vector3();
+const _camRight = new THREE.Vector3();
+const _camUp = new THREE.Vector3();
+const _worldUp = new THREE.Vector3(0, 1, 0);
 
-const togNormals = document.getElementById('tog-normals');
-const togBloom = document.getElementById('tog-bloom');
-const togSheen = document.getElementById('tog-sheen');
+window.addEventListener('pointermove', (ev) => {
+  const nx = (ev.clientX / Math.max(window.innerWidth, 1)) * 2 - 1;
+  const ny = (ev.clientY / Math.max(window.innerHeight, 1)) * 2 - 1;
+  pointerTarget.set(nx, -ny);
+});
 
-function bindToggle(el, key) {
-  if (!el) return;
-  el.checked = effects[key];
-  el.addEventListener('change', () => {
-    effects[key] = el.checked;
-    applyEffects();
-    renderFrame();
-  });
-}
-bindToggle(togNormals, 'normals');
-bindToggle(togBloom, 'bloom');
-bindToggle(togSheen, 'sheen');
-
-const _offset = new THREE.Vector3();
-function fmt(n) {
-  return Number(n).toFixed(2);
-}
-
-function updateCamHud() {
-  if (!hudPos) return;
-  const p = cameraRig.camera.position;
-  const t = controls.target;
-  _offset.subVectors(p, t);
-  const dist = _offset.length();
-  const az = THREE.MathUtils.radToDeg(Math.atan2(_offset.x, _offset.z));
-  const el = THREE.MathUtils.radToDeg(Math.asin(THREE.MathUtils.clamp(_offset.y / Math.max(dist, 0.0001), -1, 1)));
-
-  hudPos.textContent = `${fmt(p.x)}, ${fmt(p.y)}, ${fmt(p.z)}`;
-  hudTarget.textContent = `${fmt(t.x)}, ${fmt(t.y)}, ${fmt(t.z)}`;
-  hudDist.textContent = fmt(dist);
-  hudAngles.textContent = `az ${az.toFixed(1)}° · el ${el.toFixed(1)}°`;
-  if (hudFovVal) hudFovVal.textContent = `${cameraRig.camera.fov.toFixed(1)}°`;
-  if (hudFov && document.activeElement !== hudFov) {
-    hudFov.value = String(cameraRig.camera.fov);
-  }
-}
-
-if (hudFov) {
-  hudFov.addEventListener('input', () => {
-    cameraRig.camera.fov = Number(hudFov.value);
-    cameraRig.camera.updateProjectionMatrix();
-    updateCamHud();
-  });
-}
-
-if (hudReset) {
-  hudReset.addEventListener('click', () => {
-    cameraRig.applyPreset('hero');
-    controls.target.copy(cameraRig.target);
-    controls.update();
-    updateCamHud();
-  });
-}
-
-if (hudCopy) {
-  hudCopy.addEventListener('click', async () => {
-    const p = cameraRig.camera.position;
-    const t = controls.target;
-    const payload = JSON.stringify({
-      fov: +cameraRig.camera.fov.toFixed(2),
-      position: [+p.x.toFixed(3), +p.y.toFixed(3), +p.z.toFixed(3)],
-      target: [+t.x.toFixed(3), +t.y.toFixed(3), +t.z.toFixed(3)],
-      effects: { ...effects },
-    }, null, 2);
-    try {
-      await navigator.clipboard.writeText(payload);
-      hudCopy.textContent = 'Copied!';
-      setTimeout(() => { hudCopy.textContent = 'Copy Coords'; }, 1200);
-    } catch {
-      console.log('CAMERA_COORDS', payload);
-    }
-  });
-}
+window.addEventListener('pointerleave', () => {
+  pointerTarget.set(0, 0);
+});
 
 const params = new URLSearchParams(window.location.search);
 const presetParam = params.get('preset');
@@ -231,26 +170,65 @@ if (params.get('ui') === '0') {
   const ui = document.getElementById('hero-ui');
   if (ui) ui.style.display = 'none';
 }
-updateCamHud();
 
 const forcedTimeParam = params.get('t');
 let manualTime = forcedTimeParam !== null ? Number(forcedTimeParam) : null;
 let elapsedTime = manualTime !== null ? manualTime : 0.0;
 let lastTimestamp = performance.now();
+let prevBoatY = boat.position.y;
+let smoothedMotion = 0.0;
 
 function syncScene(time, delta, snap = false) {
-  water.material.uniforms.uTime.value = time;
-  water.material.uniforms.uBoatPos.value.set(boat.position.x, boat.position.z);
-  driftingClouds.update(time);
   if (snap) {
     buoyancy.snap(time);
+    prevBoatY = boat.position.y;
+    smoothedMotion = 0.0;
   } else {
     buoyancy.update(time, delta);
+    const dy = Math.abs(boat.position.y - prevBoatY) / Math.max(delta, 0.001);
+    prevBoatY = boat.position.y;
+    const mAlpha = 1.0 - Math.exp(-Math.min(delta, 0.05) * 4.5);
+    smoothedMotion += (Math.min(dy * 2.2, 1.0) - smoothedMotion) * mAlpha;
   }
+
+  // Exact live waterline height under the boat so Reflector mirrors right across the hull seam!
+  const waterlineY = buoyancy.state.y - BOAT_CONFIG.position.y;
+  water.position.y = waterlineY;
+  water.material.uniforms.uReflPlaneY.value = waterlineY;
+  water.material.uniforms.uTime.value = time;
+  water.material.uniforms.uBoatPos.value.set(boat.position.x, boat.position.z);
+  water.material.uniforms.uBoatMotion.value = smoothedMotion;
+
+  // Sync dynamic wet-edge waterline wicking on the paper boat shader
+  if (boat.userData.wetUniforms) {
+    boat.userData.wetUniforms.uWaterY.value = waterlineY;
+  }
+
+  driftingClouds.update(time);
+  atmosphere.update(time);
 }
 
 function renderFrame() {
+  // Temporarily shift camera slightly along its local right/up axes for smooth 3D parallax
+  const cam = cameraRig.camera;
+  const applyParallax = Math.abs(pointerCurrent.x) > 0.0005 || Math.abs(pointerCurrent.y) > 0.0005;
+
+  if (applyParallax) {
+    _savedCamPos.copy(cam.position);
+    cam.getWorldDirection(_camForward);
+    _camRight.crossVectors(_camForward, _worldUp).normalize();
+    _camUp.crossVectors(_camRight, _camForward).normalize();
+    cam.position.addScaledVector(_camRight, pointerCurrent.x * 0.28);
+    cam.position.addScaledVector(_camUp, pointerCurrent.y * 0.14);
+    cam.updateMatrixWorld();
+  }
+
   composer.render();
+
+  if (applyParallax) {
+    cam.position.copy(_savedCamPos);
+    cam.updateMatrixWorld();
+  }
 }
 
 syncScene(elapsedTime, 0, true);
@@ -270,16 +248,19 @@ function animate(now) {
   const delta = Math.min((now - lastTimestamp) * 0.001, 0.05);
   lastTimestamp = now;
 
+  const pAlpha = 1.0 - Math.exp(-delta * 3.2);
+  pointerCurrent.lerp(pointerTarget, pAlpha);
+
   if (manualTime === null) {
     elapsedTime += delta;
     syncScene(elapsedTime, delta, false);
   } else {
     syncScene(manualTime, 0, true);
   }
+
   controls.update();
   cameraRig.position.copy(cameraRig.camera.position);
   cameraRig.target.copy(controls.target);
-  updateCamHud();
   renderFrame();
 }
 rafId = requestAnimationFrame(animate);
@@ -300,21 +281,20 @@ window.PAPER_TIDE = {
   renderer,
   composer,
   bloomPass,
+  filmicPass,
   cameraRig,
   controls,
   boat,
   water,
   skyDome,
   driftingClouds,
+  atmosphere,
   buoyancy,
   effects,
   getWaveHeight,
   renderFrame,
   setEffects(partial) {
     Object.assign(effects, partial);
-    if (togNormals) togNormals.checked = effects.normals;
-    if (togBloom) togBloom.checked = effects.bloom;
-    if (togSheen) togSheen.checked = effects.sheen;
     applyEffects();
     renderFrame();
   },
@@ -332,7 +312,6 @@ window.PAPER_TIDE = {
     cameraRig.applyPreset(name);
     controls.target.copy(cameraRig.target);
     controls.update();
-    updateCamHud();
     renderFrame();
   },
   setUI(visible) {
