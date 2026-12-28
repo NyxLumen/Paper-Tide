@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Paper Tide">
+  <defs>
+    <linearGradient id="pt-ocean-bg" x1="0.15" y1="0" x2="0.85" y2="1">
+      <stop offset="0%" stop-color="#4e8eb5"/>
+      <stop offset="52%" stop-color="#215e85"/>
+      <stop offset="100%" stop-color="#0b2d47"/>
+    </linearGradient>
+    <radialGradient id="pt-sun-glow" cx="0.22" cy="0.18" r="0.62">
+      <stop offset="0%" stop-color="#dceef7" stop-opacity="0.30"/>
+      <stop offset="100%" stop-color="#dceef7" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="pt-keel-shadow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0%" stop-color="#061c2e" stop-opacity="0.46"/>
+      <stop offset="100%" stop-color="#061c2e" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="pt-tile-rim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.26"/>
+      <stop offset="100%" stop-color="#071e30" stop-opacity="0.32"/>
+    </linearGradient>
+    <clipPath id="pt-tile">
+      <rect width="64" height="64" rx="14" ry="14"/>
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#pt-tile)">
+    <!-- Paper Tide deep marine tile with upper-left sun glow -->
+    <rect width="64" height="64" fill="url(#pt-ocean-bg)"/>
+    <rect width="64" height="64" fill="url(#pt-sun-glow)"/>
+
+    <!-- Subtle grounding reflection shadow under the hull -->
+    <ellipse cx="33" cy="52.0" rx="18" ry="4.5" fill="url(#pt-keel-shadow)"/>
+
+    <!-- Crisp folded origami boat (projected directly from src/scene/boat.js) -->
+    <g>
+      <polygon points="9.27,10.18 9.46,10.77 35.55,28.74" fill="#fdfefe" stroke="#fdfefe" stroke-width="0.28" stroke-linejoin="round"/>
+      <polygon points="9.46,10.77 16.43,27.52 30.33,34.52" fill="#7e9ab4" stroke="#7e9ab4" stroke-width="0.28" stroke-linejoin="round"/>
+      <polygon points="9.00,10.23 16.71,34.16 9.46,10.77" fill="#fdfefe" stroke="#fdfefe" stroke-width="0.28" stroke-linejoin="round"/>
+      <polygon points="9.27,10.18 35.55,28.74 35.93,28.33" fill="#fdfefe" stroke="#fdfefe" stroke-width="0.28" stroke-linejoin="round"/>
+      <polygon points="9.46,10.77 30.33,34.52 35.55,28.74" fill="#7e9ab4" stroke="#7e9ab4" stroke-width="0.28" stroke-linejoin="round"/>
+      <polygon points="16.43,27.52 20.22,30.10 30.33,34.52" fill="#4a657f" stroke="#4a657f" stroke-width="0.28" stroke-linejoin="round"/>
+      <polygon points="16.43,27.52 22.47,36.96 20.22,30.10" fill="#4a657f" stroke="#4a657f" stroke-width="0.28" stroke-linejoin="round"/>
+      <polygon points="9.46,10.77 16.71,34.16 22.47,36.96" fill="#6d8aa4" stroke="#6d8aa4" stroke-width="0.28" stroke-linejoin="round"/>
+      <polygon points="9.00,10.23 16.26,33.96 16.71,34.16" fill="#fdfefe" stroke="#fdfefe" stroke-width="0.28" stroke-linejoin="round"/>
+      <polygon points="19.80,29.08 20.98,35.58 27.04,10.55" fill="#ffffff" stroke="#ffffff" stroke-width="0.28" stroke-linejoin="round"/>
+      <polygon points="35.55,28.74 30.33,34.52 39.46,44.32" fill="#56728d" stroke="#56728d" stroke-width="0.28" stroke-linejoin="round"/>
+      <polygon points="30.33,34.52 33.81,39.99 39.46,44.32" fill="#4a657f" stroke="#4a657f" stroke-width="0.28" stroke-linejoin="round"/>
+      <polygon points="20.98,35.58 34.42,39.59 27.04,10.55" fill="#e3ebf3" stroke="#e3ebf3" stroke-width="0.28" stroke-linejoin="round"/>
+      <polygon points="36.34,28.37 35.55,28.74 54.92,36.71" fill="#fdfefe" stroke="#fdfefe" stroke-width="0.28" stroke-linejoin="round"/>
+      <polygon points="19.74,41.07 40.78,49.82 16.14,34.17" fill="#b4c7d9" stroke="#b4c7d9" stroke-width="0.28" stroke-linejoin="round"/>
+      <polygon points="22.47,36.96 39.46,44.32 33.81,39.99" fill="#4a657f" stroke="#4a657f" stroke-width="0.28" stroke-linejoin="round"/>
+      <polygon points="35.55,28.74 39.46,44.32 54.92,36.71" fill="#56728d" stroke="#56728d" stroke-width="0.28" stroke-linejoin="round"/>
+      <polygon points="16.14,34.17 54.92,36.71 16.71,34.16" fill="#fdfefe" stroke="#fdfefe" stroke-width="0.28" stroke-linejoin="round"/>
+      <polygon points="16.14,34.17 40.78,49.82 55.66,36.67" fill="#b4c7d9" stroke="#b4c7d9" stroke-width="0.28" stroke-linejoin="round"/>
+      <polygon points="36.34,28.37 54.92,36.71 56.00,36.54" fill="#fdfefe" stroke="#fdfefe" stroke-width="0.28" stroke-linejoin="round"/>
+      <polygon points="40.78,49.82 41.35,49.58 56.00,36.54" fill="#686b6f" stroke="#686b6f" stroke-width="0.28" stroke-linejoin="round"/>
+      <polygon points="40.78,49.82 56.00,36.54 55.66,36.67" fill="#6f6f71" stroke="#6f6f71" stroke-width="0.28" stroke-linejoin="round"/>
+    </g>
+
+    <!-- Delicate inner tile rim for crisp edge separation on light & dark tabs -->
+    <rect x="0.5" y="0.5" width="63" height="63" rx="13.5" ry="13.5" fill="none" stroke="url(#pt-tile-rim)" stroke-width="1"/>
+  </g>
+</svg>
