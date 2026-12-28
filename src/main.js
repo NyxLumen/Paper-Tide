@@ -15,6 +15,7 @@ import { createOrigamiBoat } from './scene/boat.js';
 import { createWaterPlane } from './scene/water.js';
 import { createCameraRig } from './scene/cameraRig.js';
 import { createBoatBuoyancy, getWaveHeight } from './scene/waves.js';
+import { createCameraDebugPanel } from './ui/cameraDebug.js';
 
 const container = document.getElementById('canvas-wrap');
 
@@ -150,6 +151,7 @@ controls.maxPolarAngle = Math.PI * 0.65;
 controls.update();
 
 // === Gentle Mouse Parallax (offset applied purely during render so OrbitControls never drifts) ===
+let parallaxEnabled = true;
 const pointerTarget = new THREE.Vector2(0, 0);
 const pointerCurrent = new THREE.Vector2(0, 0);
 const _savedCamPos = new THREE.Vector3();
@@ -220,7 +222,7 @@ function syncScene(time, delta, snap = false) {
 function renderFrame() {
   // Temporarily shift camera slightly along its local right/up axes for smooth 3D parallax
   const cam = cameraRig.camera;
-  const applyParallax = Math.abs(pointerCurrent.x) > 0.0005 || Math.abs(pointerCurrent.y) > 0.0005;
+  const applyParallax = parallaxEnabled && (Math.abs(pointerCurrent.x) > 0.0005 || Math.abs(pointerCurrent.y) > 0.0005);
 
   if (applyParallax) {
     _savedCamPos.copy(cam.position);
@@ -247,6 +249,23 @@ function renderFrame() {
 
 syncScene(elapsedTime, 0, true);
 renderFrame();
+
+const debugParam = params.get('debug');
+const showDebug = debugParam === '1' || (params.get('ui') !== '0' && debugParam !== '0');
+const cameraDebug = createCameraDebugPanel({
+  cameraRig,
+  controls,
+  initialOpen: debugParam !== '0',
+  onParallaxChange(enabled) {
+    parallaxEnabled = enabled;
+    if (!enabled) {
+      pointerCurrent.set(0, 0);
+    }
+    renderFrame();
+  },
+  onUpdate: renderFrame,
+});
+cameraDebug.setVisible(showDebug);
 
 let isReady = false;
 Promise.all([skyReady, driftingClouds.ready]).then(() => {
@@ -275,6 +294,7 @@ function animate(now) {
   controls.update();
   cameraRig.position.copy(cameraRig.camera.position);
   cameraRig.target.copy(controls.target);
+  cameraDebug.sync();
   renderFrame();
 }
 rafId = requestAnimationFrame(animate);
@@ -298,6 +318,7 @@ window.PAPER_TIDE = {
   bloomPass,
   filmicPass,
   cameraRig,
+  cameraDebug,
   controls,
   boat,
   water,

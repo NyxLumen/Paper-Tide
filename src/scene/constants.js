@@ -36,8 +36,8 @@ export const CAMERA_PRESETS = {
   hero: {
     name: 'hero',
     fov: 30,
-    position: new THREE.Vector3(2.738, 1.145, 9.097),
-    target: new THREE.Vector3(0, 1.07, 0),
+    position: new THREE.Vector3(1.611, 1.05, 5.327),
+    target: new THREE.Vector3(0.016, 0.752, -0.002),
   },
   front34: {
     name: 'front34',
