@@ -4,6 +4,7 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js';
 import './style.css';
 import { BOAT_CONFIG, PALETTE, SUN_DIRECTION } from './scene/constants.js';
 import { createNoiseTexture, createOceanNormalMap } from './scene/noise.js';
@@ -139,6 +140,9 @@ composer.addPass(bloomPass);
 
 const outputPass = new OutputPass();
 composer.addPass(outputPass);
+
+const smaaPass = new SMAAPass(rtWidth, rtHeight);
+composer.addPass(smaaPass);
 
 const filmicPass = createFilmicPass();
 composer.addPass(filmicPass);
@@ -527,6 +531,7 @@ window.addEventListener('resize', () => {
   composer.setSize(w, h);
   dofPass.uniforms.uResolution.value.set(Math.floor(w * dpr), Math.floor(h * dpr));
   bloomPass.resolution.set(w, h);
+  smaaPass.setSize(Math.floor(w * dpr), Math.floor(h * dpr));
   resizeBirdsCanvas();
   renderFrame();
 });
@@ -538,6 +543,7 @@ window.PAPER_TIDE = {
   composer,
   dofPass,
   bloomPass,
+  smaaPass,
   filmicPass,
   cameraRig,
   scrollCamera,
