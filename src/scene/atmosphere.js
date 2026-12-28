@@ -42,35 +42,35 @@ export function createAtmosphereLife() {
   const flockDefs = [
     {
       name: 'FlockLeftHero',
-      baseAz: centerAz - 0.27,
+      baseAz: centerAz - 0.15,
       radius: 52,
-      baseY: 10.6,
+      baseY: 11.4,
       orbitSpeed: 0.028,
-      bobAmp: 0.55,
+      bobAmp: 0.45,
       bobFreq: 0.52,
       members: [
-        { azOff: 0.000, rOff: 0.0, yOff: 0.00, scale: 0.62, flapSpeed: 4.1, phase: 0.0 },   // lead
-        { azOff: -0.026, rOff: -1.4, yOff: 0.42, scale: 0.54, flapSpeed: 4.4, phase: 1.1 },
-        { azOff: -0.032, rOff: 1.5, yOff: -0.34, scale: 0.56, flapSpeed: 3.9, phase: 2.3 },
-        { azOff: -0.056, rOff: -2.6, yOff: 0.72, scale: 0.48, flapSpeed: 4.6, phase: 3.5 },
-        { azOff: -0.062, rOff: 2.8, yOff: -0.58, scale: 0.46, flapSpeed: 4.2, phase: 4.7 },
-        { azOff: -0.088, rOff: -0.9, yOff: 0.18, scale: 0.42, flapSpeed: 4.5, phase: 5.4 },
+        { azOff: 0.000, rOff: 0.0, yOff: 0.00, scale: 0.88, flapSpeed: 4.1, phase: 0.0 },   // lead
+        { azOff: -0.026, rOff: -1.4, yOff: 0.42, scale: 0.76, flapSpeed: 4.4, phase: 1.1 },
+        { azOff: -0.032, rOff: 1.5, yOff: -0.34, scale: 0.78, flapSpeed: 3.9, phase: 2.3 },
+        { azOff: -0.056, rOff: -2.6, yOff: 0.72, scale: 0.68, flapSpeed: 4.6, phase: 3.5 },
+        { azOff: -0.062, rOff: 2.8, yOff: -0.58, scale: 0.66, flapSpeed: 4.2, phase: 4.7 },
+        { azOff: -0.088, rOff: -0.9, yOff: 0.18, scale: 0.60, flapSpeed: 4.5, phase: 5.4 },
       ],
     },
     {
       name: 'FlockRightHero',
-      baseAz: centerAz + 0.30,
-      radius: 62,
-      baseY: 12.1,
+      baseAz: centerAz + 0.18,
+      radius: 60,
+      baseY: 12.2,
       orbitSpeed: -0.022,
-      bobAmp: 0.48,
+      bobAmp: 0.42,
       bobFreq: 0.44,
       members: [
-        { azOff: 0.000, rOff: 0.0, yOff: 0.00, scale: 0.58, flapSpeed: 3.8, phase: 0.6 },   // lead
-        { azOff: 0.024, rOff: -1.2, yOff: 0.38, scale: 0.50, flapSpeed: 4.2, phase: 1.9 },
-        { azOff: 0.029, rOff: 1.6, yOff: -0.28, scale: 0.52, flapSpeed: 4.0, phase: 3.1 },
-        { azOff: 0.052, rOff: -2.5, yOff: 0.60, scale: 0.45, flapSpeed: 4.3, phase: 4.2 },
-        { azOff: 0.058, rOff: 2.9, yOff: -0.50, scale: 0.42, flapSpeed: 3.9, phase: 5.6 },
+        { azOff: 0.000, rOff: 0.0, yOff: 0.00, scale: 0.82, flapSpeed: 3.8, phase: 0.6 },   // lead
+        { azOff: 0.024, rOff: -1.2, yOff: 0.38, scale: 0.72, flapSpeed: 4.2, phase: 1.9 },
+        { azOff: 0.029, rOff: 1.6, yOff: -0.28, scale: 0.74, flapSpeed: 4.0, phase: 3.1 },
+        { azOff: 0.052, rOff: -2.5, yOff: 0.60, scale: 0.64, flapSpeed: 4.3, phase: 4.2 },
+        { azOff: 0.058, rOff: 2.9, yOff: -0.50, scale: 0.60, flapSpeed: 3.9, phase: 5.6 },
       ],
     },
     {
@@ -82,10 +82,10 @@ export function createAtmosphereLife() {
       bobAmp: 0.50,
       bobFreq: 0.48,
       members: [
-        { azOff: 0.000, rOff: 0.0, yOff: 0.00, scale: 0.60, flapSpeed: 4.0, phase: 0.4 },   // lead
-        { azOff: -0.028, rOff: -1.5, yOff: 0.36, scale: 0.52, flapSpeed: 4.3, phase: 1.7 },
-        { azOff: -0.032, rOff: 1.7, yOff: -0.32, scale: 0.50, flapSpeed: 3.9, phase: 2.9 },
-        { azOff: -0.060, rOff: 0.6, yOff: 0.22, scale: 0.44, flapSpeed: 4.5, phase: 4.4 },
+        { azOff: 0.000, rOff: 0.0, yOff: 0.00, scale: 0.80, flapSpeed: 4.0, phase: 0.4 },   // lead
+        { azOff: -0.028, rOff: -1.5, yOff: 0.36, scale: 0.70, flapSpeed: 4.3, phase: 1.7 },
+        { azOff: -0.032, rOff: 1.7, yOff: -0.32, scale: 0.68, flapSpeed: 3.9, phase: 2.9 },
+        { azOff: -0.060, rOff: 0.6, yOff: 0.22, scale: 0.60, flapSpeed: 4.5, phase: 4.4 },
       ],
     },
   ];
@@ -215,6 +215,75 @@ export function createAtmosphereLife() {
     moteGeo.attributes.position.needsUpdate = true;
   }
 
+  // Reusable projection vectors for foreground birds & sunlit motes over the headline
+  const _pCenter = new THREE.Vector3();
+  const _pLeft = new THREE.Vector3();
+  const _pRight = new THREE.Vector3();
+  const _pTail = new THREE.Vector3();
+  const _pMote = new THREE.Vector3();
+
+  function renderOverlay(ctx, width, height, camera) {
+    if (!ctx) return;
+    ctx.clearRect(0, 0, width, height);
+
+    // 1. Soft sunlit floating motes projected in exact 3D space right OVER PAPER TIDE
+    const mArr = moteGeo.attributes.position.array;
+    for (let i = 0; i < moteCount; i++) {
+      _pMote.set(mArr[i * 3 + 0], mArr[i * 3 + 1], mArr[i * 3 + 2]);
+      const dist = _pMote.distanceTo(camera.position);
+      _pMote.project(camera);
+      if (_pMote.z < -1 || _pMote.z > 1) continue;
+      if (_pMote.x < -1.1 || _pMote.x > 1.1 || _pMote.y < -1.1 || _pMote.y > 1.1) continue;
+
+      const mx = (_pMote.x * 0.5 + 0.5) * width;
+      const my = (-_pMote.y * 0.5 + 0.5) * height;
+      const radius = Math.max(1.8, Math.min(7.5, (52.0 / Math.max(dist, 2.0)) * (height / 720.0)));
+      const alpha = Math.max(0.10, Math.min(0.42, 3.8 / Math.max(dist, 2.5)));
+
+      const grad = ctx.createRadialGradient(mx, my, 0, mx, my, radius);
+      grad.addColorStop(0.0, `rgba(255, 250, 240, ${alpha.toFixed(3)})`);
+      grad.addColorStop(0.42, `rgba(244, 248, 252, ${(alpha * 0.45).toFixed(3)})`);
+      grad.addColorStop(1.0, 'rgba(244, 248, 252, 0.0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(mx, my, radius, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 2. Crisp curved gull silhouettes matching exact 3D flap angle
+    ctx.fillStyle = 'rgba(245, 248, 251, 0.94)';
+    for (let i = 0; i < birds.length; i++) {
+      const b = birds[i];
+      b.bird.updateMatrixWorld(true);
+
+      _pCenter.set(0, 0, 0).applyMatrix4(b.bird.matrixWorld).project(camera);
+      if (_pCenter.z < -1 || _pCenter.z > 1) continue;
+      if (_pCenter.x < -1.15 || _pCenter.x > 1.15 || _pCenter.y < -1.15 || _pCenter.y > 1.15) continue;
+
+      _pLeft.set(1.18, -0.06, -0.22).applyMatrix4(b.leftWing.matrixWorld).project(camera);
+      _pRight.set(1.18, -0.06, -0.22).applyMatrix4(b.rightWing.matrixWorld).project(camera);
+      _pTail.set(0, -0.02, -0.20).applyMatrix4(b.bird.matrixWorld).project(camera);
+
+      const cx = (_pCenter.x * 0.5 + 0.5) * width;
+      const cy = (-_pCenter.y * 0.5 + 0.5) * height;
+      const lx = (_pLeft.x * 0.5 + 0.5) * width;
+      const ly = (-_pLeft.y * 0.5 + 0.5) * height;
+      const rx = (_pRight.x * 0.5 + 0.5) * width;
+      const ry = (-_pRight.y * 0.5 + 0.5) * height;
+      const tx = (_pTail.x * 0.5 + 0.5) * width;
+      const ty = (-_pTail.y * 0.5 + 0.5) * height;
+
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - 1.2);
+      ctx.quadraticCurveTo((cx + lx) * 0.5, (cy + ly) * 0.5 - 2.6, lx, ly);
+      ctx.quadraticCurveTo((cx + lx) * 0.5 + 1.0, (cy + ly) * 0.5 + 0.8, tx, ty);
+      ctx.quadraticCurveTo((cx + rx) * 0.5 - 1.0, (cy + ry) * 0.5 + 0.8, rx, ry);
+      ctx.quadraticCurveTo((cx + rx) * 0.5, (cy + ry) * 0.5 - 2.6, cx, cy - 1.2);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+
   update(0);
-  return { group, update };
+  return { group, update, renderOverlay };
 }

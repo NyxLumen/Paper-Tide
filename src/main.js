@@ -38,7 +38,7 @@ scene.background = new THREE.Color(PALETTE.skyHorizon);
 scene.fog = new THREE.FogExp2(PALETTE.fogColor, 0.0008);
 
 // === Lighting ===
-const sunLight = new THREE.DirectionalLight(0xfff6ee, 2.48);
+const sunLight = new THREE.DirectionalLight(0xfff1e2, 2.74);
 sunLight.position.copy(SUN_DIRECTION).multiplyScalar(32);
 sunLight.castShadow = true;
 sunLight.shadow.mapSize.set(2048, 2048);
@@ -74,6 +74,15 @@ scene.add(driftingClouds.group);
 
 const atmosphere = createAtmosphereLife();
 scene.add(atmosphere.group);
+
+const birdsCanvas = document.getElementById('birds-overlay');
+const birdsCtx = birdsCanvas ? birdsCanvas.getContext('2d') : null;
+function resizeBirdsCanvas() {
+  if (!birdsCanvas || !birdsCtx) return;
+  birdsCanvas.width = Math.floor(window.innerWidth * dpr);
+  birdsCanvas.height = Math.floor(window.innerHeight * dpr);
+}
+resizeBirdsCanvas();
 
 const boat = createOrigamiBoat();
 scene.add(boat);
@@ -225,6 +234,11 @@ function renderFrame() {
 
   composer.render();
 
+  // Render live 3D-projected seabird flocks OVER the red PAPER TIDE headline for real depth!
+  if (birdsCtx && birdsCanvas) {
+    atmosphere.renderOverlay(birdsCtx, birdsCanvas.width, birdsCanvas.height, cam);
+  }
+
   if (applyParallax) {
     cam.position.copy(_savedCamPos);
     cam.updateMatrixWorld();
@@ -272,6 +286,7 @@ window.addEventListener('resize', () => {
   renderer.setSize(w, h);
   composer.setSize(w, h);
   bloomPass.resolution.set(w, h);
+  resizeBirdsCanvas();
   renderFrame();
 });
 

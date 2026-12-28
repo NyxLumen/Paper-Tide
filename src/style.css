@@ -88,6 +88,16 @@ body {
     drop-shadow(0 14px 36px rgba(18, 52, 82, 0.24));
 }
 
+/* Foreground seabird projection canvas (flies IN FRONT of PAPER TIDE for real depth!) */
+.birds-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 15;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
 /* Whisper-light shared analog film grain over BOTH the 3D scene AND typography
    so the text and sky feel physically printed on the exact same surface */
 .film-grain {

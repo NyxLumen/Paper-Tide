@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BOAT_CONFIG, PALETTE } from './constants.js';
+import { BOAT_CONFIG, PALETTE, SUN_DIRECTION } from './constants.js';
 import { createPaperTextures } from './noise.js';
 
 function pushOrientedTri(positions, normals, uvs, colors, a, b, c, desiredDir, colA, colB, colC) {
@@ -241,32 +241,39 @@ export function createOrigamiBoat() {
     side: THREE.FrontSide,
   });
 
-  // Dynamic wet-edge waterline wicking, damp paper gloss drop, and subtle micro crease depth
+  // Dynamic wet-edge waterline wicking, damp paper gloss drop, micro crease depth,
+  // and warm sun-side Fresnel rim light so crisp origami edges pop against bright clouds.
   const wetUniforms = {
     uWaterY: { value: 0.0 },
+    uSunDir: { value: SUN_DIRECTION.clone() },
   };
   material.userData.wetUniforms = wetUniforms;
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uWaterY = wetUniforms.uWaterY;
+    shader.uniforms.uSunDir = wetUniforms.uSunDir;
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
         `#include <common>
         varying vec3 vBoatWorldPos;
+        varying vec3 vBoatWorldNormal;
         varying vec3 vBoatLocalPos;`,
       )
       .replace(
         '#include <worldpos_vertex>',
         `#include <worldpos_vertex>
         vBoatLocalPos = position;
-        vBoatWorldPos = (modelMatrix * vec4(position, 1.0)).xyz;`,
+        vBoatWorldPos = (modelMatrix * vec4(position, 1.0)).xyz;
+        vBoatWorldNormal = normalize(mat3(modelMatrix) * objectNormal);`,
       );
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
         `#include <common>
         uniform float uWaterY;
+        uniform vec3 uSunDir;
         varying vec3 vBoatWorldPos;
+        varying vec3 vBoatWorldNormal;
         varying vec3 vBoatLocalPos;`,
       )
       .replace(
@@ -286,7 +293,18 @@ export function createOrigamiBoat() {
 
         // Subtle warm-cream micro paper crease accent near top folded edges & sail apex
         float tipHeight = smoothstep(0.55, 1.28, vBoatLocalPos.y);
-        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.04, 1.015, 0.99), tipHeight * 0.38);`,
+        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.05, 1.02, 0.98), tipHeight * 0.44);`,
+      )
+      .replace(
+        '#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>
+        // Warm sun-side Fresnel paper rim glow so folded silhouettes pop cleanly against bright clouds
+        vec3 bViewDir = normalize(cameraPosition - vBoatWorldPos);
+        vec3 bN = normalize(vBoatWorldNormal);
+        float bFresnel = pow(1.0 - clamp(dot(bN, bViewDir), 0.0, 1.0), 2.6);
+        float bSunBias = 0.35 + 0.65 * clamp(dot(bN, uSunDir) * 0.5 + 0.5, 0.0, 1.0);
+        float bDry = smoothstep(-0.01, 0.18, vBoatWorldPos.y - uWaterY);
+        totalEmissiveRadiance += vec3(0.24, 0.22, 0.19) * bFresnel * bSunBias * bDry;`,
       )
       .replace(
         '#include <roughnessmap_fragment>',
