@@ -84,6 +84,9 @@ export function createWaterPlane(noiseTexture, oceanNormalMap, options = {}) {
       uUseFoam: { value: 0.0 },
       uUseSheen: { value: 1.0 },
       uUseGlints: { value: 1.0 },
+      // Live look-dev tuning sliders
+      uReflectionDistortion: { value: 1.0 },
+      uWaterlineWear: { value: 1.0 },
     },
     vertexShader: /* glsl */ `
       uniform mat4 textureMatrix;
@@ -140,6 +143,8 @@ export function createWaterPlane(noiseTexture, oceanNormalMap, options = {}) {
       uniform float uUseFoam;
       uniform float uUseSheen;
       uniform float uUseGlints;
+      uniform float uReflectionDistortion;
+      uniform float uWaterlineWear;
 
       varying vec4 vReflUv;
       varying vec3 vWorldPos;
@@ -258,24 +263,37 @@ export function createWaterPlane(noiseTexture, oceanNormalMap, options = {}) {
         float NdotV = clamp(dot(N, viewDir), 0.001, 1.0);
 
         // === Real-time planar reflection anchored cleanly at the boat's waterline ===
-        // Softly calm reflection UV distortion right around the hull contact seam so the
-        // boat's reflected bow/stern stays physically glued to the actual keel with zero gap!
+        // Perturb reflection UVs using the water's own wave slope + delicate higher-frequency
+        // micro-ripples around the boat so reflected edges bend organically with the swells
+        // instead of reading like a dead-flat mirror cutout.
         float boatDist = length(xz - uBoatPos);
-        float nearBoatCalm = smoothstep(0.45, 2.25, boatDist);
+        float nearBoatCalm = smoothstep(0.32, 2.05, boatDist);
+
+        float microRipA = sin(xz.x * 11.5 - xz.y * 8.2 + uTime * 1.45);
+        float microRipB = cos(xz.x * 7.8 + xz.y * 13.1 - uTime * 1.15);
+        float microEnv = exp(-boatDist * 0.34) * nearDetailFade;
+        vec2 microWobble = vec2(microRipA, microRipB) * 0.0085 * microEnv;
 
         vec2 reflProj = vReflUv.xy / max(vReflUv.w, 0.0001);
-        float waveDistortAmp = mix(0.055, 0.19, distFade) * mix(0.20, 1.0, nearBoatCalm);
-        vec2 distort = vec2(N.x, N.z * 0.88) * waveDistortAmp;
-        float stretchY = smoothstep(0.4, 7.2, xz.y) * 0.045 * nearBoatCalm;
+        float waveDistortAmp = mix(0.065, 0.215, distFade) * mix(0.34, 1.0, nearBoatCalm);
+        vec2 distort = (vec2(N.x, N.z * 0.92) * waveDistortAmp + microWobble) * uReflectionDistortion;
+        float stretchY = smoothstep(0.4, 7.2, xz.y) * 0.042 * nearBoatCalm * uReflectionDistortion;
         vec2 uvSample = clamp(reflProj + distort + vec2(0.0, stretchY), vec2(0.002), vec2(0.998));
-        vec3 reflColor = texture2D(tDiffuse, uvSample).rgb;
+
+        float troughShadow = smoothstep(0.35, -0.55, ws.disp.y / 0.28);
+
+        // Subtle painterly 3-tap liquid softening along wave slope (stronger slightly deeper into troughs)
+        vec2 blurStep = vec2(0.0018 + 0.0022 * abs(N.x), 0.0026 + 0.0032 * troughShadow) * uReflectionDistortion;
+        vec3 reflCenter = texture2D(tDiffuse, uvSample).rgb;
+        vec3 reflLo = texture2D(tDiffuse, clamp(uvSample + blurStep, vec2(0.002), vec2(0.998))).rgb;
+        vec3 reflHi = texture2D(tDiffuse, clamp(uvSample - blurStep, vec2(0.002), vec2(0.998))).rgb;
+        vec3 reflColor = reflCenter * 0.54 + (reflLo + reflHi) * 0.23;
 
         // === Volumetric water body: velvety navy troughs vs turquoise backlit crests ===
         float angleDepth = smoothstep(0.02, 0.34, viewDir.y);
         vec3 baseWater = mix(uWaterMid, uWaterDeep, angleDepth);
 
         float NdotL = clamp(dot(N, uSunDir), 0.0, 1.0);
-        float troughShadow = smoothstep(0.35, -0.55, ws.disp.y / 0.28);
         vec3 shadowTint = vec3(0.025, 0.115, 0.21);
         vec3 litBody = mix(shadowTint, baseWater * (0.78 + 0.58 * NdotL), 1.0 - troughShadow * 0.42);
 
@@ -291,15 +309,20 @@ export function createWaterPlane(noiseTexture, oceanNormalMap, options = {}) {
 
         vec3 waterBody = litBody + uWaterSSS * sssFactor * 0.72 + caustGlow;
 
+        // Gently absorb & soften reflection brightness/contrast with deep blue water color
+        // as it extends away from the hull and into wave troughs.
+        float reflAbsorb = clamp(0.10 + troughShadow * 0.22 + smoothstep(0.55, 3.8, boatDist) * 0.12, 0.0, 0.42);
+        reflColor = mix(reflColor * (0.94 - troughShadow * 0.12), uWaterDeep * 1.18, reflAbsorb * 0.62);
+
         // Schlick Fresnel
         float F0 = 0.04;
         float fresnel = F0 + (1.0 - F0) * pow(1.0 - NdotV, 4.0);
-        fresnel = clamp(fresnel * (0.86 + 0.14 * (1.0 - troughShadow)), 0.05, 0.94);
+        fresnel = clamp(fresnel * (0.84 + 0.16 * (1.0 - troughShadow)), 0.05, 0.90);
 
         vec3 col = mix(waterBody, reflColor, fresnel);
 
-        // Whisper-light delicate wake sheen (airy aqua-white meniscus, NOT heavy foam!)
-        col = mix(col, vec3(0.84, 0.92, 0.96), wake.w * 0.36);
+        // Quiet glassy waterline meniscus seam (minimal, delicate — NOT a chunky white foam ring)
+        col = mix(col, vec3(0.80, 0.90, 0.95), wake.w * 0.26 * uWaterlineWear);
 
         // === Silky GGX sun path + visible HDR specular glints + delicate crest micro-sparkles ===
         vec3 glintSunDir = normalize(vec3(-0.34, 0.30, -0.89));
@@ -316,14 +339,17 @@ export function createWaterPlane(noiseTexture, oceanNormalMap, options = {}) {
 
         col += (baseSheen + hdrGlint + microSpark) * (0.40 + 0.60 * distFade);
 
-        // Rotated crisp hull-hugging contact AO grounding the boat even over bright cloud reflections
+        // Rotated crisp hull-hugging contact AO grounding the boat cleanly at the waterline
         float cy = cos(uBoatYaw);
         float sy = sin(uBoatYaw);
-        vec2 sd = xz - (uBoatPos + vec2(0.03, 0.04));
+        vec2 sd = xz - (uBoatPos + vec2(0.02, 0.03));
         vec2 sLocal = vec2(sd.x * cy - sd.y * sy, sd.x * sy + sd.y * cy);
-        float sEll = length(sLocal / vec2(uBoatScale * 1.95, uBoatScale * 0.86));
-        float shMask = smoothstep(1.38, 0.18, sEll);
-        col = mix(col, vec3(0.03, 0.11, 0.19), shMask * 0.68);
+        float sEll = length(sLocal / vec2(uBoatScale * 1.82, uBoatScale * 0.78));
+        float shMask = smoothstep(1.26, 0.16, sEll);
+        // Tight extra contact shadow right along the hull seam
+        float seamMask = smoothstep(1.06, 0.72, sEll);
+        float aoStrength = clamp((shMask * 0.54 + seamMask * 0.34) * uWaterlineWear, 0.0, 0.85);
+        col = mix(col, vec3(0.02, 0.09, 0.17), aoStrength);
 
         // Seamless horizon atmospheric fade melting water smoothly into the pale misty sky band
         vec3 mistyHorizon = mix(uHorizonColor, vec3(0.749, 0.824, 0.855), 0.55);

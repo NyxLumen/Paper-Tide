@@ -317,12 +317,39 @@ const cameraDebug = createCameraDebugPanel({
 });
 cameraDebug.setVisible(false);
 
+const lookDev = {
+  reflectionDistortion: 1.0,
+  paperGrain: 0.024,
+  creaseAO: 1.0,
+  waterlineWear: 1.0,
+};
+
+function applyLookDev() {
+  const wu = water.material.uniforms;
+  if (wu.uReflectionDistortion) wu.uReflectionDistortion.value = lookDev.reflectionDistortion;
+  if (wu.uWaterlineWear) wu.uWaterlineWear.value = lookDev.waterlineWear;
+
+  if (boat.userData.material) {
+    boat.userData.material.bumpScale = lookDev.paperGrain;
+  }
+  if (boat.userData.wetUniforms) {
+    if (boat.userData.wetUniforms.uCreaseAO) {
+      boat.userData.wetUniforms.uCreaseAO.value = lookDev.creaseAO;
+    }
+    if (boat.userData.wetUniforms.uWaterlineWear) {
+      boat.userData.wetUniforms.uWaterlineWear.value = lookDev.waterlineWear;
+    }
+  }
+}
+applyLookDev();
+
 const debugParam = params.get('debug');
 const showDebug = debugParam === '1' || (params.get('ui') !== '0' && debugParam !== '0');
 const devControls = createDevControls({
   initialOpen: debugParam !== '0',
   initialDofEnabled: dofEnabled,
   initialParallaxEnabled: parallaxEnabled,
+  lookDev,
   onProgressScrub(value) {
     scrollCamera.setProgress(value, true);
     if (!scrollCamera.isOrbitMode()) {
@@ -354,6 +381,10 @@ const devControls = createDevControls({
     if (!enabled) {
       pointerCurrent.set(0, 0);
     }
+    renderFrame();
+  },
+  onLookDevChange() {
+    applyLookDev();
     renderFrame();
   },
 });

@@ -95,27 +95,42 @@ export function createPaperTextures(size = 512) {
   rCtx.fillStyle = 'rgb(218, 218, 218)';
   rCtx.fillRect(0, 0, size, size);
 
-  // Subtle tooth / speck grain
+  // Layer A + B: Fine organic tooth + subtle low-frequency paper warp/crinkle
+  // so sunlight breaks softly across flat triangles instead of reading plastic.
   const cImg = cCtx.getImageData(0, 0, size, size);
   const bImg = bCtx.getImageData(0, 0, size, size);
   const rImg = rCtx.getImageData(0, 0, size, size);
+  const twoPi = Math.PI * 2;
+  const invSize = 1 / size;
 
-  for (let i = 0; i < size * size; i++) {
-    const n = (rand() - 0.5) * 10;
-    const o = i * 4;
-    cImg.data[o] = Math.min(255, Math.max(0, cImg.data[o] + n * 0.45));
-    cImg.data[o + 1] = Math.min(255, Math.max(0, cImg.data[o + 1] + n * 0.42));
-    cImg.data[o + 2] = Math.min(255, Math.max(0, cImg.data[o + 2] + n * 0.35));
+  for (let y = 0; y < size; y++) {
+    const v = y * invSize;
+    for (let x = 0; x < size; x++) {
+      const u = x * invSize;
+      // Periodic broad paper undulation (zero tile seams)
+      const warp =
+        Math.sin(twoPi * (u * 2.0 + v * 1.0)) * 0.42 +
+        Math.cos(twoPi * (u * 1.0 - v * 2.0 + 0.35)) * 0.36 +
+        Math.sin(twoPi * (u * 3.0 + v * 3.0 + 0.18)) * 0.22;
 
-    const bv = Math.min(255, Math.max(0, 128 + n * 2.2));
-    bImg.data[o] = bv;
-    bImg.data[o + 1] = bv;
-    bImg.data[o + 2] = bv;
+      const n = (rand() - 0.5) * 14;
+      const o = (y * size + x) * 4;
+      cImg.data[o] = Math.min(255, Math.max(0, cImg.data[o] + n * 0.48 + warp * 1.6));
+      cImg.data[o + 1] = Math.min(255, Math.max(0, cImg.data[o + 1] + n * 0.45 + warp * 1.5));
+      cImg.data[o + 2] = Math.min(255, Math.max(0, cImg.data[o + 2] + n * 0.40 + warp * 1.3));
 
-    const rv = Math.min(255, Math.max(0, 216 + n * 1.9));
-    rImg.data[o] = rv;
-    rImg.data[o + 1] = rv;
-    rImg.data[o + 2] = rv;
+      // Combine broad warp into bumpMap so flat facets catch soft organic light breaks
+      const bv = Math.min(255, Math.max(0, 128 + n * 2.5 + warp * 24.0));
+      bImg.data[o] = bv;
+      bImg.data[o + 1] = bv;
+      bImg.data[o + 2] = bv;
+
+      // High matte cotton roughness (~0.86..0.96) with organic grain variation
+      const rv = Math.min(255, Math.max(0, 232 + n * 2.2 - warp * 6.0));
+      rImg.data[o] = rv;
+      rImg.data[o + 1] = rv;
+      rImg.data[o + 2] = rv;
+    }
   }
 
   cCtx.putImageData(cImg, 0, 0);
@@ -123,7 +138,7 @@ export function createPaperTextures(size = 512) {
   rCtx.putImageData(rImg, 0, 0);
 
   // Fine organic cotton fibers (color + bump + subtle micro-roughness variation)
-  for (let i = 0; i < 650; i++) {
+  for (let i = 0; i < 720; i++) {
     const x = rand() * size;
     const y = rand() * size;
     const len = 6 + rand() * 20;
@@ -133,9 +148,9 @@ export function createPaperTextures(size = 512) {
     const ex = x + Math.cos(angle) * len;
     const ey = y + Math.sin(angle) * len;
     const isLight = rand() > 0.5;
-    const shade = isLight ? 'rgba(255,253,248,0.16)' : 'rgba(182,175,165,0.12)';
-    const bShade = isLight ? 'rgba(176,176,176,0.24)' : 'rgba(92,92,92,0.20)';
-    const rShade = isLight ? 'rgba(235,235,235,0.22)' : 'rgba(188,188,188,0.18)';
+    const shade = isLight ? 'rgba(255,253,248,0.18)' : 'rgba(168,160,148,0.16)';
+    const bShade = isLight ? 'rgba(182,182,182,0.26)' : 'rgba(84,84,84,0.24)';
+    const rShade = isLight ? 'rgba(244,244,244,0.26)' : 'rgba(198,198,198,0.22)';
 
     cCtx.strokeStyle = shade;
     cCtx.lineWidth = 0.7;
@@ -145,18 +160,39 @@ export function createPaperTextures(size = 512) {
     cCtx.stroke();
 
     bCtx.strokeStyle = bShade;
-    bCtx.lineWidth = 0.7;
+    bCtx.lineWidth = 0.75;
     bCtx.beginPath();
     bCtx.moveTo(x, y);
     bCtx.quadraticCurveTo(cx, cy, ex, ey);
     bCtx.stroke();
 
     rCtx.strokeStyle = rShade;
-    rCtx.lineWidth = 0.75;
+    rCtx.lineWidth = 0.8;
     rCtx.beginPath();
     rCtx.moveTo(x, y);
     rCtx.quadraticCurveTo(cx, cy, ex, ey);
     rCtx.stroke();
+  }
+
+  // Tiny subtle darker paper fiber flecks (reads like uncoated handmade cotton stock up close)
+  for (let i = 0; i < 240; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const r = 0.45 + rand() * 0.85;
+    cCtx.fillStyle = rand() > 0.4 ? 'rgba(138,128,116,0.22)' : 'rgba(112,106,98,0.18)';
+    cCtx.beginPath();
+    cCtx.arc(x, y, r, 0, Math.PI * 2);
+    cCtx.fill();
+
+    bCtx.fillStyle = 'rgba(92,92,92,0.22)';
+    bCtx.beginPath();
+    bCtx.arc(x, y, r * 1.1, 0, Math.PI * 2);
+    bCtx.fill();
+
+    rCtx.fillStyle = 'rgba(246,246,246,0.28)';
+    rCtx.beginPath();
+    rCtx.arc(x, y, r * 1.1, 0, Math.PI * 2);
+    rCtx.fill();
   }
 
   const configure = (canvas, isColor) => {

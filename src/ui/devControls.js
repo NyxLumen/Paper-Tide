@@ -173,10 +173,12 @@ export function createDevControls({
   initialOpen = true,
   initialDofEnabled = true,
   initialParallaxEnabled = true,
+  lookDev = null,
   onProgressScrub,
   onOrbitToggle,
   onDofToggle,
   onParallaxToggle,
+  onLookDevChange,
 }) {
   injectStyles();
 
@@ -289,6 +291,56 @@ export function createDevControls({
   toggles.append(orbitLabel, dofLabel, parallaxLabel);
 
   body.append(progWrap, readout, toggles);
+
+  // Look-Dev live tuning sliders
+  if (lookDev) {
+    const ldSection = document.createElement('div');
+    ldSection.style.display = 'flex';
+    ldSection.style.flexDirection = 'column';
+    ldSection.style.gap = '6px';
+    ldSection.style.paddingTop = '6px';
+    ldSection.style.borderTop = '1px solid rgba(255, 255, 255, 0.08)';
+
+    const ldSpecs = [
+      ['reflectionDistortion', 'reflectionDistortion', 0, 2.5, 0.05, 2],
+      ['paperGrain', 'paperGrain', 0, 0.08, 0.002, 3],
+      ['creaseAO', 'creaseAO', 0, 2.0, 0.05, 2],
+      ['waterlineWear', 'waterlineWear', 0, 2.0, 0.05, 2],
+    ];
+
+    for (const [key, label, min, max, step, digits] of ldSpecs) {
+      const wrap = document.createElement('div');
+      const head = document.createElement('div');
+      head.className = 'pt-dev-row-head';
+      head.style.marginBottom = '2px';
+      const nameEl = document.createElement('span');
+      nameEl.textContent = label;
+      const valEl = document.createElement('span');
+      valEl.style.fontFamily = 'ui-monospace, SFMono-Regular, Menlo, monospace';
+      valEl.textContent = Number(lookDev[key]).toFixed(digits);
+      head.append(nameEl, valEl);
+
+      const s = document.createElement('input');
+      s.type = 'range';
+      s.className = 'pt-dev-slider';
+      s.min = String(min);
+      s.max = String(max);
+      s.step = String(step);
+      s.value = String(lookDev[key]);
+      s.addEventListener('input', () => {
+        const v = Number(s.value);
+        lookDev[key] = v;
+        valEl.textContent = v.toFixed(digits);
+        if (onLookDevChange) onLookDevChange(key, v);
+      });
+
+      wrap.append(head, s);
+      ldSection.appendChild(wrap);
+    }
+
+    body.appendChild(ldSection);
+  }
+
   panel.append(header, body);
   root.append(pill, panel);
   document.body.appendChild(root);

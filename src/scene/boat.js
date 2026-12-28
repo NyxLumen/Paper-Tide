@@ -232,25 +232,30 @@ export function createOrigamiBoat() {
     color: new THREE.Color(PALETTE.paperBase),
     map: paperTextures.map,
     bumpMap: paperTextures.bumpMap,
-    bumpScale: 0.015,
+    bumpScale: 0.024,
     roughnessMap: paperTextures.roughnessMap,
-    roughness: 0.92,
+    roughness: 0.94,
     metalness: 0.0,
+    envMapIntensity: 0.16,
     vertexColors: true,
     flatShading: true,
     side: THREE.FrontSide,
   });
 
-  // Dynamic wet-edge waterline wicking, damp paper gloss drop, micro crease depth,
-  // and warm sun-side Fresnel rim light so crisp origami edges pop against bright clouds.
+  // Dynamic wet-edge waterline wicking, crease/pocket AO, cool ocean bounce light,
+  // and subtle warm ivory translucency along thin upper peaks catching the sun.
   const wetUniforms = {
     uWaterY: { value: 0.0 },
     uSunDir: { value: SUN_DIRECTION.clone() },
+    uCreaseAO: { value: 1.0 },
+    uWaterlineWear: { value: 1.0 },
   };
   material.userData.wetUniforms = wetUniforms;
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uWaterY = wetUniforms.uWaterY;
     shader.uniforms.uSunDir = wetUniforms.uSunDir;
+    shader.uniforms.uCreaseAO = wetUniforms.uCreaseAO;
+    shader.uniforms.uWaterlineWear = wetUniforms.uWaterlineWear;
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
@@ -272,6 +277,8 @@ export function createOrigamiBoat() {
         `#include <common>
         uniform float uWaterY;
         uniform vec3 uSunDir;
+        uniform float uCreaseAO;
+        uniform float uWaterlineWear;
         varying vec3 vBoatWorldPos;
         varying vec3 vBoatWorldNormal;
         varying vec3 vBoatLocalPos;`,
@@ -279,40 +286,53 @@ export function createOrigamiBoat() {
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
-        // Organic capillary wicking tide mark along the paper keel where seawater laps it
-        float wickNoise = sin(vBoatLocalPos.x * 13.0 + vBoatLocalPos.z * 9.0) * 0.016
-                        + sin(vBoatLocalPos.x * 29.0 - vBoatLocalPos.z * 17.0) * 0.008;
+        // 1. Crevice / AO darkening inside inner V-fold pocket & overlapping center flap seam
+        float seamProx = exp(-pow(vBoatLocalPos.x / 0.085, 2.0));
+        float innerPocket = (1.0 - smoothstep(0.10, 0.34, abs(vBoatLocalPos.z)))
+                          * (1.0 - smoothstep(0.14, 0.42, vBoatLocalPos.y))
+                          * smoothstep(0.95, 0.15, abs(vBoatLocalPos.x));
+        float foldAO = clamp((seamProx * 0.14 + innerPocket * 0.34) * uCreaseAO, 0.0, 0.52);
+        diffuseColor.rgb *= (1.0 - foldAO);
+
+        // 2. Narrow, subtle damp-waterline band right along the bottom ~3% touching the ocean
+        float wickNoise = sin(vBoatLocalPos.x * 13.0 + vBoatLocalPos.z * 9.0) * 0.009
+                        + sin(vBoatLocalPos.x * 29.0 - vBoatLocalPos.z * 17.0) * 0.004;
         float relWater = vBoatWorldPos.y - uWaterY + wickNoise;
-        float wetMask = 1.0 - smoothstep(-0.015, 0.135, relWater);
-        float wetRim = exp(-pow(max(relWater, 0.0) - 0.045, 2.0) / 0.0018);
+        float wetMask = 1.0 - smoothstep(-0.008, 0.055, relWater);
+        float wetRim = exp(-pow(max(relWater, 0.0) - 0.024, 2.0) / 0.00055);
+        vec3 wetTint = vec3(0.68, 0.77, 0.85);
+        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * wetTint, wetMask * 0.62 * uWaterlineWear);
+        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.84, 0.88, 0.92), wetRim * 0.28 * uWaterlineWear);
 
-        // Damp cotton paper turns slightly darker & cooler slate-blue
-        vec3 wetTint = vec3(0.62, 0.72, 0.81);
-        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * wetTint, wetMask * 0.78);
-        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.82, 0.86, 0.90), wetRim * 0.35);
-
-        // Subtle warm-cream micro paper crease accent near top folded edges & sail apex
+        // 3. Subtle warm ivory translucency tint near the thin top peak/edges
         float tipHeight = smoothstep(0.55, 1.28, vBoatLocalPos.y);
-        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.05, 1.02, 0.98), tipHeight * 0.44);`,
+        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.05, 1.02, 0.97), tipHeight * 0.46);`,
       )
       .replace(
         '#include <emissivemap_fragment>',
         `#include <emissivemap_fragment>
-        // Warm sun-side Fresnel paper rim glow so folded silhouettes pop cleanly against bright clouds
         vec3 bViewDir = normalize(cameraPosition - vBoatWorldPos);
         vec3 bN = normalize(vBoatWorldNormal);
-        float bFresnel = pow(1.0 - clamp(dot(bN, bViewDir), 0.0, 1.0), 2.6);
+
+        // Cool pale blue ocean bounce softening downward-facing shadow sides
+        float downMask = smoothstep(0.28, -0.52, bN.y);
+        float shadowSide = 1.0 - clamp(dot(bN, uSunDir) * 0.5 + 0.5, 0.0, 1.0);
+        totalEmissiveRadiance += vec3(0.11, 0.17, 0.24) * downMask * (0.42 + 0.58 * shadowSide) * 0.36;
+
+        // Subtle warm ivory translucency glow near thin top edges catching the light
+        float bFresnel = pow(1.0 - clamp(dot(bN, bViewDir), 0.0, 1.0), 2.8);
         float bSunBias = 0.35 + 0.65 * clamp(dot(bN, uSunDir) * 0.5 + 0.5, 0.0, 1.0);
-        float bDry = smoothstep(-0.01, 0.18, vBoatWorldPos.y - uWaterY);
-        totalEmissiveRadiance += vec3(0.24, 0.22, 0.19) * bFresnel * bSunBias * bDry;`,
+        float bDry = smoothstep(-0.005, 0.14, vBoatWorldPos.y - uWaterY);
+        float bTop = smoothstep(0.25, 1.25, vBoatLocalPos.y);
+        totalEmissiveRadiance += vec3(0.21, 0.18, 0.13) * bFresnel * bSunBias * bDry * (0.45 + 0.55 * bTop);`,
       )
       .replace(
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
-        float rWick = sin(vBoatLocalPos.x * 13.0 + vBoatLocalPos.z * 9.0) * 0.016;
-        float rWet = 1.0 - smoothstep(-0.015, 0.125, vBoatWorldPos.y - uWaterY + rWick);
-        // Wet paper develops a softer damp sheen compared to dry matte cotton fibers
-        roughnessFactor = mix(roughnessFactor, 0.44, rWet * 0.72);`,
+        float rWick = sin(vBoatLocalPos.x * 13.0 + vBoatLocalPos.z * 9.0) * 0.009;
+        float rWet = 1.0 - smoothstep(-0.008, 0.052, vBoatWorldPos.y - uWaterY + rWick);
+        // Only the very narrow damp edge lowers roughness slightly; body stays ultra-matte cotton paper
+        roughnessFactor = mix(roughnessFactor, 0.62, rWet * 0.65 * uWaterlineWear);`,
       );
   };
 
@@ -351,6 +371,7 @@ export function createOrigamiBoat() {
   group.add(creaseLines);
 
   group.userData.wetUniforms = wetUniforms;
+  group.userData.material = material;
 
   group.position.copy(BOAT_CONFIG.position);
   group.rotation.set(BOAT_CONFIG.rotationX, BOAT_CONFIG.rotationY, BOAT_CONFIG.rotationZ);
