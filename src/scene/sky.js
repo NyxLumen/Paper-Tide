@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { PALETTE } from './constants.js';
+import { PALETTE, SUN_DIRECTION } from './constants.js';
 
 /**
  * Seamless 360° curved sky dome (radius 900) mapped with the stitched
@@ -41,6 +41,8 @@ export function createSkyDome() {
   const uniforms = {
     uSkyTex: { value: texture },
     uHorizon: { value: new THREE.Color(PALETTE.skyHorizon) },
+    uMistBand: { value: new THREE.Color(0xbfd2da) },
+    uSunDir: { value: SUN_DIRECTION.clone() },
     // Exact measured top edge mean of /sky-360.jpg (#337aa4)
     uBeltTop: { value: new THREE.Color(0x337aa4) },
     uZenith: { value: new THREE.Color(0x28678f) },
@@ -68,6 +70,8 @@ export function createSkyDome() {
 
     uniform sampler2D uSkyTex;
     uniform vec3 uHorizon;
+    uniform vec3 uMistBand;
+    uniform vec3 uSunDir;
     uniform vec3 uBeltTop;
     uniform vec3 uZenith;
     uniform float uCenterAz;
@@ -93,13 +97,23 @@ export function createSkyDome() {
       float topFade = 1.0 - smoothstep(uVMax * 0.76, uVMax * 1.02, rd.y);
       vec3 col = mix(zenithGrad, painted, topFade);
 
-      // Soft atmospheric horizon mist melting sky seamlessly into the 3D water plane
-      float mist = exp(-max(rd.y, 0.0) * 28.0);
-      col = mix(col, uHorizon, mist * 0.52);
+      // Soft lower cumulus base fade toward pale aerial mist (#bfd2da) for distant depth
+      float cloudBaseFade = (1.0 - smoothstep(0.0, 0.12, v)) * smoothstep(0.0, 0.015, rd.y);
+      col = mix(col, uMistBand, cloudBaseFade * 0.42);
+
+      // Subtle warm-cream Mie solar glow aligned with SUN_DIRECTION tying sky, boat, and sea together
+      float sunDot = max(dot(rd, normalize(uSunDir)), 0.0);
+      float mieGlow = pow(sunDot, 5.5) * 0.14 + pow(sunDot, 22.0) * 0.16;
+      col += vec3(1.0, 0.94, 0.84) * mieGlow * smoothstep(-0.04, 0.12, rd.y);
+
+      // Soft atmospheric aerial perspective band erasing any hard sea-to-sky seam line
+      float bandMist = exp(-abs(rd.y) * 20.0);
+      vec3 seamMist = mix(uHorizon, uMistBand, 0.55);
+      col = mix(col, seamMist, bandMist * 0.64);
 
       // Below horizon: mirror horizon mist smoothly so grazing reflections stay seamless
       if (rd.y < 0.0) {
-        col = mix(uHorizon, uBeltTop * 0.72, clamp(-rd.y * 4.5, 0.0, 1.0));
+        col = mix(seamMist, uBeltTop * 0.72, clamp(-rd.y * 4.5, 0.0, 1.0));
       }
 
       gl_FragColor = vec4(col, 1.0);

@@ -246,10 +246,12 @@ export function createWaterPlane(noiseTexture, oceanNormalMap, options = {}) {
         float dist = length(vWorldPos.xz - cameraPosition.xz);
         vec3 viewDir = normalize(cameraPosition - vWorldPos);
         float distFade = exp(-dist * 0.022);
+        // Earlier far-field anti-aliasing fade so distant waves stay calm and glassy
+        float nearDetailFade = smoothstep(88.0, 20.0, dist);
 
         WaveSample ws = evalOceanWaves(xz, uTime);
-        vec3 dualN = sampleDualOceanNormal(xz, uTime, distFade) * uUseNormals;
-        vec3 sheenN = broadSheenNormal(xz, uTime, distFade) * uUseSheen;
+        vec3 dualN = sampleDualOceanNormal(xz, uTime, distFade) * uUseNormals * nearDetailFade;
+        vec3 sheenN = broadSheenNormal(xz, uTime, distFade) * uUseSheen * (0.25 + 0.75 * nearDetailFade);
         vec4 wake = evalBoatWake(xz, uBoatPos, uBoatYaw, uBoatScale, uBoatMotion, uTime);
         vec3 N = normalize(ws.normal + dualN + sheenN + wake.xyz);
 
@@ -280,7 +282,14 @@ export function createWaterPlane(noiseTexture, oceanNormalMap, options = {}) {
         float backLight = pow(clamp(dot(viewDir, -uSunDir + N * 0.50), 0.0, 1.0), 2.8);
         float crestPeak = pow(clamp(ws.crest, 0.0, 1.35), 1.65);
         float sssFactor = clamp(crestPeak * (0.45 + 0.55 * backLight), 0.0, 1.0) * smoothstep(0.02, 0.40, N.y) * distFade;
-        vec3 waterBody = litBody + uWaterSSS * sssFactor * 0.72;
+
+        // Silky analytical underwater light-dapple glow (smooth liquid shimmer, zero blotches!)
+        float caustA = 0.5 + 0.5 * sin(xz.x * 1.15 + xz.y * 0.85 - uTime * 1.1 + sin(xz.y * 0.65 + uTime * 0.4) * 1.1);
+        float caustB = 0.5 + 0.5 * cos(xz.x * 0.90 - xz.y * 1.25 + uTime * 0.85 + cos(xz.x * 0.55 - uTime * 0.35) * 1.0);
+        float caustVal = pow(caustA * caustB, 2.2);
+        vec3 caustGlow = vec3(0.30, 0.78, 0.90) * caustVal * smoothstep(0.08, 0.65, NdotL) * nearDetailFade * 0.095;
+
+        vec3 waterBody = litBody + uWaterSSS * sssFactor * 0.72 + caustGlow;
 
         // Schlick Fresnel
         float F0 = 0.04;
@@ -292,13 +301,20 @@ export function createWaterPlane(noiseTexture, oceanNormalMap, options = {}) {
         // Whisper-light delicate wake sheen (airy aqua-white meniscus, NOT heavy foam!)
         col = mix(col, vec3(0.84, 0.92, 0.96), wake.w * 0.36);
 
-        // === Silky GGX sun path + visible HDR specular glints feeding UnrealBloomPass ===
+        // === Silky GGX sun path + visible HDR specular glints + delicate crest micro-sparkles ===
         vec3 glintSunDir = normalize(vec3(-0.34, 0.30, -0.89));
         float specSharp = ggxSpecular(N, viewDir, glintSunDir, 0.055);
         float specBroad = ggxSpecular(N, viewDir, uSunDir, 0.22);
         vec3 baseSheen = vec3(1.0, 0.96, 0.90) * specBroad * 0.22;
         vec3 hdrGlint = vec3(1.0, 0.96, 0.88) * min(specSharp * 2.2, 4.5) * uUseGlints;
-        col += (baseSheen + hdrGlint) * (0.40 + 0.60 * distFade);
+
+        // Delicate sunlit crest sparkles dancing across mid-ground wave ridges
+        vec3 Hcrest = normalize(glintSunDir + viewDir);
+        float crestSpark = pow(max(dot(N, Hcrest), 0.0), 26.0) * smoothstep(0.45, 1.10, ws.crest);
+        float sparkMask = texture2D(uNoiseTex, xz * 0.52 + vec2(uTime * 0.05, -uTime * 0.035)).r;
+        vec3 microSpark = vec3(1.0, 0.97, 0.92) * crestSpark * smoothstep(0.68, 0.94, sparkMask) * nearDetailFade * 0.48 * uUseGlints;
+
+        col += (baseSheen + hdrGlint + microSpark) * (0.40 + 0.60 * distFade);
 
         // Rotated crisp hull-hugging contact AO grounding the boat even over bright cloud reflections
         float cy = cos(uBoatYaw);
@@ -309,10 +325,11 @@ export function createWaterPlane(noiseTexture, oceanNormalMap, options = {}) {
         float shMask = smoothstep(1.38, 0.18, sEll);
         col = mix(col, vec3(0.03, 0.11, 0.19), shMask * 0.68);
 
-        // Seamless horizon atmospheric fade melting water smoothly into the painted sky mist
-        float fogFactor = 1.0 - exp(-pow(max(dist - 46.0, 0.0) * 0.0020, 1.45));
-        fogFactor = clamp(fogFactor, 0.0, 0.94);
-        col = mix(col, uHorizonColor, fogFactor);
+        // Seamless horizon atmospheric fade melting water smoothly into the pale misty sky band
+        vec3 mistyHorizon = mix(uHorizonColor, vec3(0.749, 0.824, 0.855), 0.55);
+        float fogFactor = 1.0 - exp(-pow(max(dist - 36.0, 0.0) * 0.0024, 1.38));
+        fogFactor = clamp(fogFactor, 0.0, 0.97);
+        col = mix(col, mistyHorizon, fogFactor);
 
         gl_FragColor = vec4(col, 1.0);
         #include <tonemapping_fragment>
