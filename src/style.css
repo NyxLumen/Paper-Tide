@@ -1,3 +1,11 @@
+@font-face {
+  font-family: 'Newake';
+  src: url('/fonts/Newake-Font-Demo.otf') format('opentype');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
 *,
 *::before,
 *::after {
@@ -46,45 +54,10 @@ body {
   color: rgba(252, 250, 247, 0.96);
 }
 
-.top-nav {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: clamp(20px, 3vw, 34px) clamp(26px, 4vw, 56px);
-  pointer-events: auto;
-}
-
-.nav-spacer {
-  width: 1px;
-  height: 1px;
-}
-
-.nav-links {
-  display: flex;
-  gap: clamp(22px, 2.8vw, 40px);
-}
-
-.nav-links a {
-  font-size: 12px;
-  font-weight: 300;
-  letter-spacing: 0.14em;
-  text-decoration: none;
-  color: rgba(252, 250, 247, 0.85);
-  transition: opacity 0.2s ease;
-}
-
-.nav-links a:hover {
-  opacity: 0.65;
-}
-
-/* Crisp editorial serif headline perched cleanly in the upper cerulean sky above the towering cloud */
+/* Monumental poster headline using Newake (hero main text ONLY) in softened screenprint red */
 .hero-title-wrap {
   position: absolute;
-  top: 2.8%;
+  top: 6%;
   left: 0;
   right: 0;
   display: flex;
@@ -93,14 +66,39 @@ body {
 }
 
 .hero-title {
-  font-family: 'Cormorant Garamond', 'Didot', 'Bodoni MT', Georgia, serif;
+  font-family: 'Newake', sans-serif;
   font-weight: 400;
-  font-size: clamp(2.4rem, 5.2vw, 4.85rem);
-  letter-spacing: 0.34em;
-  text-indent: 0.34em;
-  line-height: 1;
-  color: rgba(253, 250, 246, 0.96);
-  text-shadow: 0 2px 24px rgba(31, 82, 114, 0.22);
+  font-size: clamp(5.2rem, 13.4vw, 12.2rem);
+  letter-spacing: 0.015em;
+  text-indent: 0.015em;
+  line-height: 0.90;
+  text-transform: uppercase;
+  /* Bold vintage distressed screenprint / risograph ink texture */
+  color: #df060c;
+  background-image: url('/poster-ink-grunge.png');
+  background-size: 62% auto;
+  background-position: 24% 48%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  opacity: 0.95;
+  /* Subtle layered depth: tight crisp edge lift + wide atmospheric sky shadow */
+  filter:
+    drop-shadow(0 2px 3px rgba(18, 42, 66, 0.18))
+    drop-shadow(0 14px 36px rgba(18, 52, 82, 0.24));
+}
+
+/* Whisper-light shared analog film grain over BOTH the 3D scene AND typography
+   so the text and sky feel physically printed on the exact same surface */
+.film-grain {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  pointer-events: none;
+  opacity: 0.045;
+  mix-blend-mode: overlay;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  background-size: 180px 180px;
 }
 
 /* Quiet scroll cue tucked discreetly off-center bottom-left so boat & cloud reflection stay unobstructed */
