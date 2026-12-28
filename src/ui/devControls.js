@@ -173,12 +173,14 @@ export function createDevControls({
   initialOpen = true,
   initialDofEnabled = true,
   initialParallaxEnabled = true,
+  initialIdleOrbitEnabled = true,
   lookDev = null,
   desertState = null,
   onProgressScrub,
   onOrbitToggle,
   onDofToggle,
   onParallaxToggle,
+  onIdleOrbitToggle,
   onLookDevChange,
   onDesertChange,
 }) {
@@ -290,7 +292,20 @@ export function createDevControls({
   parallaxLeft.append(parallaxInput, document.createTextNode('Mouse parallax'));
   parallaxLabel.append(parallaxLeft);
 
-  toggles.append(orbitLabel, dofLabel, parallaxLabel);
+  const idleLabel = document.createElement('label');
+  idleLabel.className = 'pt-dev-check';
+  const idleLeft = document.createElement('span');
+  idleLeft.className = 'pt-dev-check-left';
+  const idleInput = document.createElement('input');
+  idleInput.type = 'checkbox';
+  idleInput.checked = initialIdleOrbitEnabled;
+  idleInput.addEventListener('change', () => {
+    if (onIdleOrbitToggle) onIdleOrbitToggle(idleInput.checked);
+  });
+  idleLeft.append(idleInput, document.createTextNode('Idle orbit loop'));
+  idleLabel.append(idleLeft);
+
+  toggles.append(orbitLabel, dofLabel, parallaxLabel, idleLabel);
 
   body.append(progWrap, readout, toggles);
 

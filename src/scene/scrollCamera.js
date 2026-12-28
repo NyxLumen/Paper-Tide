@@ -110,6 +110,11 @@ export function createScrollCameraController({ camera, heroUiEl }) {
   let progress = 0.0;
   let dampedBoatDeltaY = 0.0;
   let orbitMode = false;
+  let idleOrbitEnabled = true;
+  let idleOrbitAngle = 0.0;
+  let idleOrbitSpeedCurrent = 0.0;
+  // Exact same angular direction as Close-Up -> Desert arc (decreasing atan2(x, z))
+  const IDLE_ORBIT_SPEED = -0.09; // ~70s per gentle 360° loop
 
   const baseBoatY = BOAT_CONFIG.position.y;
 
@@ -183,6 +188,33 @@ export function createScrollCameraController({ camera, heroUiEl }) {
     }
 
     if (progress > 0.00001) {
+      // Gentle continuous idle orbit loop around the boat in the exact same direction
+      // once settled at the desert endpoint (progress >= 0.985).
+      const atDesertEnd = idleOrbitEnabled && progress >= 0.985 && targetProgress >= 0.985;
+      const targetSpeed = atDesertEnd ? IDLE_ORBIT_SPEED : 0.0;
+      const osAlpha = 1.0 - Math.exp(-Math.min(delta || 0.016, 0.05) * (atDesertEnd ? 1.8 : 4.5));
+      idleOrbitSpeedCurrent += (targetSpeed - idleOrbitSpeedCurrent) * osAlpha;
+
+      if (atDesertEnd || Math.abs(idleOrbitSpeedCurrent) > 0.0002) {
+        idleOrbitAngle += idleOrbitSpeedCurrent * (snap ? 0 : Math.min(delta, 0.05));
+      } else if (progress < 0.985 && Math.abs(idleOrbitAngle) > 0.0001) {
+        // Smoothly unwind back to the spline seam when scrolling back up
+        const resetAlpha = 1.0 - Math.exp(-Math.min(delta || 0.016, 0.05) * 4.0);
+        // Wrap shortest path back to 0 so unwinding never spins unnecessarily
+        const wrapped = ((idleOrbitAngle + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
+        idleOrbitAngle = wrapped * (1.0 - resetAlpha);
+        if (Math.abs(idleOrbitAngle) < 0.0005) idleOrbitAngle = 0.0;
+      }
+
+      if (Math.abs(idleOrbitAngle) > 0.0001) {
+        const dx = _pos.x - _target.x;
+        const dz = _pos.z - _target.z;
+        const c = Math.cos(idleOrbitAngle);
+        const s = Math.sin(idleOrbitAngle);
+        _pos.x = _target.x + dx * c + dz * s;
+        _pos.z = _target.z - dx * s + dz * c;
+      }
+
       // Softly clamp camera above the live wave/dune crest at (x, z) so surface never clips the lens
       const waveY = getWaveHeight(_pos.x, _pos.z, waveTime);
       const minClearY = waveY + 0.16;
@@ -267,6 +299,10 @@ export function createScrollCameraController({ camera, heroUiEl }) {
       orbitMode = Boolean(enabled);
     },
     isOrbitMode: () => orbitMode,
+    setIdleOrbitEnabled(enabled) {
+      idleOrbitEnabled = Boolean(enabled);
+    },
+    isIdleOrbitEnabled: () => idleOrbitEnabled,
     getLookAt: () => _target,
   };
 }

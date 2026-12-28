@@ -409,6 +409,7 @@ const devControls = createDevControls({
   initialOpen: debugParam !== '0',
   initialDofEnabled: dofEnabled,
   initialParallaxEnabled: parallaxEnabled,
+  initialIdleOrbitEnabled: scrollCamera.isIdleOrbitEnabled(),
   lookDev,
   desertState,
   onProgressScrub(value) {
@@ -443,6 +444,10 @@ const devControls = createDevControls({
     if (!enabled) {
       pointerCurrent.set(0, 0);
     }
+    renderFrame();
+  },
+  onIdleOrbitToggle(enabled) {
+    scrollCamera.setIdleOrbitEnabled(enabled);
     renderFrame();
   },
   onLookDevChange() {
