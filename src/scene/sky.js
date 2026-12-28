@@ -2,12 +2,18 @@ import * as THREE from 'three';
 import { PALETTE } from './constants.js';
 
 /**
- * Curved 3D sky dome (radius 900) mapped with the hand-painted Ghibli/Shinkai
- * sky-and-cumulus texture (`/sky-cumulus.jpg`) across the front panoramic arc,
- * seamlessly fading around 360° into matching cerulean gradient + horizon mist
- * (#afc6d0) so Pass 2 camera orbits never reveal a seam or hard edge.
+ * Seamless 360° curved sky dome (radius 900) mapped with the stitched
+ * painterly horizon panorama (`/sky-360.jpg`, 4096×640).
  *
- * Returns { mesh, ready } where `ready` resolves once the sky texture is loaded.
+ * - Hero cumulus tower sits dead-center at u = 0.5, aligned with the
+ *   hero camera's exact view azimuth (`uCenterAz`).
+ * - Above the panorama belt top (`uVMax`), blends smoothly into the
+ *   matching cerulean zenith gradient (`#337aa4` fading gently deeper
+ *   overhead) with zero horizontal seam.
+ * - Below the horizon (`rd.y < 0`), melts cleanly into `#afc6d0` mist
+ *   so grazing water reflections never see a seam.
+ *
+ * Returns { mesh, ready } where `ready` resolves once the texture loads.
  */
 export function createSkyDome() {
   const geometry = new THREE.SphereGeometry(900, 64, 48);
@@ -17,7 +23,7 @@ export function createSkyDome() {
   const ready = new Promise((res) => { resolveReady = res; });
 
   const texture = loader.load(
-    '/sky-cumulus.jpg',
+    '/sky-360.jpg',
     (tex) => {
       tex.needsUpdate = true;
       resolveReady(tex);
@@ -26,7 +32,7 @@ export function createSkyDome() {
     () => resolveReady(null),
   );
   texture.colorSpace = THREE.SRGBColorSpace;
-  texture.wrapS = THREE.MirroredRepeatWrapping;
+  texture.wrapS = THREE.RepeatWrapping;
   texture.wrapT = THREE.ClampToEdgeWrapping;
   texture.minFilter = THREE.LinearFilter;
   texture.magFilter = THREE.LinearFilter;
@@ -35,13 +41,14 @@ export function createSkyDome() {
   const uniforms = {
     uSkyTex: { value: texture },
     uHorizon: { value: new THREE.Color(PALETTE.skyHorizon) },
-    uZenithLeft: { value: new THREE.Color(0x639bb7) },
-    uZenithRight: { value: new THREE.Color(0x4183a8) },
-    uMidSky: { value: new THREE.Color(0x6ea3be) },
+    // Exact measured top edge mean of /sky-360.jpg (#337aa4)
+    uBeltTop: { value: new THREE.Color(0x337aa4) },
+    uZenith: { value: new THREE.Color(0x28678f) },
     // Match exact hero camera view azimuth: atan2(target.x - pos.x, -(target.z - pos.z))
     uCenterAz: { value: Math.atan2(0 - 2.738, -(0 - 9.097)) },
-    uHalfArc: { value: 0.50 },
-    uVMax: { value: 0.235 },
+    // Vertical span of the 360° horizon belt (radians -> sin(el))
+    // Tall monumental proportions so clouds tower upward across the full 360° horizon.
+    uVMax: { value: 0.37 },
   };
 
   const vertexShader = /* glsl */ `
@@ -61,47 +68,38 @@ export function createSkyDome() {
 
     uniform sampler2D uSkyTex;
     uniform vec3 uHorizon;
-    uniform vec3 uZenithLeft;
-    uniform vec3 uZenithRight;
-    uniform vec3 uMidSky;
+    uniform vec3 uBeltTop;
+    uniform vec3 uZenith;
     uniform float uCenterAz;
-    uniform float uHalfArc;
     uniform float uVMax;
+
+    const float PI = 3.14159265359;
 
     void main() {
       vec3 rd = normalize(vWorldDir);
 
-      // Wrap azimuth cleanly around the hero camera's exact view direction (uCenterAz)
-      // so the towering painted cumulus stays centered right behind the boat!
-      float rawAz = atan(rd.x, -rd.z) - uCenterAz;
-      float az = mod(rawAz + 3.14159265, 6.28318530) - 3.14159265;
-      float u = az / (2.0 * uHalfArc) + 0.5;
+      // Map full 360° azimuth seamlessly with hero cloud centered at u = 0.5
+      float u = fract((atan(rd.x, -rd.z) - uCenterAz) / (2.0 * PI) + 0.5);
 
-      // Vertical mapping matched to fov=30° so the cloud peak frames cleanly right below "PAPER TIDE"
+      // Map elevation into the horizon belt [0, uVMax]
       float v = clamp(rd.y / uVMax, 0.0, 1.0);
-
-      // Use mirrored repeat cleanly outside front arc so orbiting 360° has ZERO hard vertical seam
       vec3 painted = texture2D(uSkyTex, vec2(u, v)).rgb;
 
-      // Seamless cerulean gradient matching top edge of sky-cumulus.jpg behind "PAPER TIDE"
-      float h = clamp(rd.y, 0.0, 1.0);
-      float lr = clamp(az * 0.8 + 0.5, 0.0, 1.0);
-      vec3 topGrad = mix(uZenithLeft, uZenithRight, lr);
-      vec3 bgGrad = mix(uHorizon, uMidSky, smoothstep(0.0, 0.14, h));
-      bgGrad = mix(bgGrad, topGrad, smoothstep(0.11, 0.34, h));
+      // Seamless cerulean zenith gradient matching the exact top edge of /sky-360.jpg
+      float zT = smoothstep(uVMax * 0.78, 0.62, rd.y);
+      vec3 zenithGrad = mix(uBeltTop, uZenith, zT);
 
-      // Blend smoothly into pure cerulean gradient above painted top & behind camera
-      float frontFade = 1.0 - smoothstep(uHalfArc * 0.88, uHalfArc * 1.42, abs(az));
-      float topFade = 1.0 - smoothstep(uVMax * 0.86, uVMax * 1.06, rd.y);
-      vec3 col = mix(bgGrad, painted, frontFade * topFade);
+      // Feather top of the painted belt into the zenith gradient with zero hard seam
+      float topFade = 1.0 - smoothstep(uVMax * 0.76, uVMax * 1.02, rd.y);
+      vec3 col = mix(zenithGrad, painted, topFade);
 
       // Soft atmospheric horizon mist melting sky seamlessly into the 3D water plane
       float mist = exp(-max(rd.y, 0.0) * 28.0);
-      col = mix(col, uHorizon, mist * 0.58);
+      col = mix(col, uHorizon, mist * 0.52);
 
-      // Below horizon: mirror horizon mist smoothly so grazing reflections never see a seam
+      // Below horizon: mirror horizon mist smoothly so grazing reflections stay seamless
       if (rd.y < 0.0) {
-        col = mix(uHorizon, uMidSky * 0.88, clamp(-rd.y * 5.0, 0.0, 1.0));
+        col = mix(uHorizon, uBeltTop * 0.72, clamp(-rd.y * 4.5, 0.0, 1.0));
       }
 
       gl_FragColor = vec4(col, 1.0);

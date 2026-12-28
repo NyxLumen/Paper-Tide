@@ -8,6 +8,7 @@ import './style.css';
 import { BOAT_CONFIG, PALETTE, SUN_DIRECTION } from './scene/constants.js';
 import { createNoiseTexture, createOceanNormalMap } from './scene/noise.js';
 import { createSkyDome } from './scene/sky.js';
+import { createDriftingClouds } from './scene/driftingClouds.js';
 import { createOrigamiBoat } from './scene/boat.js';
 import { createWaterPlane } from './scene/water.js';
 import { createCameraRig } from './scene/cameraRig.js';
@@ -65,6 +66,9 @@ const oceanNormalMap = createOceanNormalMap(512, renderer.capabilities.getMaxAni
 
 const { mesh: skyDome, ready: skyReady } = createSkyDome();
 scene.add(skyDome);
+
+const driftingClouds = createDriftingClouds();
+scene.add(driftingClouds.group);
 
 const boat = createOrigamiBoat();
 scene.add(boat);
@@ -237,6 +241,7 @@ let lastTimestamp = performance.now();
 function syncScene(time, delta, snap = false) {
   water.material.uniforms.uTime.value = time;
   water.material.uniforms.uBoatPos.value.set(boat.position.x, boat.position.z);
+  driftingClouds.update(time);
   if (snap) {
     buoyancy.snap(time);
   } else {
@@ -252,7 +257,7 @@ syncScene(elapsedTime, 0, true);
 renderFrame();
 
 let isReady = false;
-skyReady.then(() => {
+Promise.all([skyReady, driftingClouds.ready]).then(() => {
   isReady = true;
   window.PAPER_TIDE.ready = true;
   syncScene(elapsedTime, 0, true);
@@ -300,6 +305,7 @@ window.PAPER_TIDE = {
   boat,
   water,
   skyDome,
+  driftingClouds,
   buoyancy,
   effects,
   getWaveHeight,
